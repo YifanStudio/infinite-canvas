@@ -123,7 +123,7 @@ export default function HomePage() {
                 <p className="mt-3 text-base text-muted-foreground">一个人 + AI，就是一支内容团队。</p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <Button type="button" onClick={() => navigate("/canvas")}>进入画布</Button>
-                    <Button type="button" variant="outline" onClick={() => openConfigDialog(false, "builtin:channels")}>添加账号</Button>
+                    <Button type="button" variant="outline" onClick={() => navigate("/account-pool")}>添加账号</Button>
                     <Button type="button" variant="outline" onClick={() => openConfigDialog(false, "builtin:channels")}>添加模型</Button>
                 </div>
                 <div className="relative mt-8 inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1" aria-label="首页模式">

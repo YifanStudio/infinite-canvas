@@ -3,6 +3,7 @@ import { createBrowserRouter, Outlet } from "react-router-dom";
 
 import UserLayout from "@infinite-canvas/workbench/layouts/user-layout";
 import AccountsPage from "@infinite-canvas/workbench/pages/accounts";
+import AccountPoolPage from "@infinite-canvas/workbench/pages/account-pool";
 import AssetsPage from "@infinite-canvas/workbench/pages/assets";
 import CanvasPage from "@infinite-canvas/workbench/pages/canvas";
 import CanvasProjectPage from "@infinite-canvas/workbench/pages/canvas/project";
@@ -28,6 +29,7 @@ export const router = createBrowserRouter([
             { path: "/assets", element: <AssetsPage /> },
             { path: "/prompts", element: <PromptsPage /> },
             { path: "/accounts", element: <AccountsPage /> },
+            { path: "/account-pool", element: <AccountPoolPage /> },
             { path: "/config", element: <ConfigPage /> },
             { path: "/canvas", element: <CanvasPage /> },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
