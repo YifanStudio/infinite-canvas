@@ -1,0 +1,41 @@
+import type { ModelCapability } from "@infinite-canvas/shared/models";
+
+export type ChannelPreset = {
+    id: string;
+    name: string;
+    capability: ModelCapability;
+    baseUrl: string;
+};
+
+export const channelPresetCapabilityLabels: Record<ModelCapability, string> = {
+    audio: "音频",
+    video: "视频",
+    image: "图片",
+    text: "文字",
+};
+
+export const channelPresets: ChannelPreset[] = [
+    { id: "minimax-voice", name: "MiniMax 语音", capability: "audio", baseUrl: "https://api.minimax.cn" },
+    { id: "minimax-video", name: "海螺 MiniMax 视频", capability: "video", baseUrl: "https://api.minimax.cn" },
+    { id: "seedance-video", name: "Seedance 视频", capability: "video", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "kling-video", name: "可灵 Kling 视频", capability: "video", baseUrl: "https://api-beijing.klingai.com" },
+    { id: "vidu-video", name: "Vidu 视频", capability: "video", baseUrl: "https://api.vidu.cn" },
+    { id: "wan-video", name: "万相 Wan 视频", capability: "video", baseUrl: "https://dashscope.aliyuncs.com" },
+    { id: "minimax-image", name: "MiniMax 图片", capability: "image", baseUrl: "https://api.minimax.cn/v1" },
+    { id: "seedream-image", name: "Seedream 图片", capability: "image", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "wan-image", name: "万相 Wan 图片", capability: "image", baseUrl: "https://dashscope.aliyuncs.com" },
+    { id: "flux-image", name: "Flux 图片", capability: "image", baseUrl: "https://api.bfl.ai" },
+    { id: "gpt-image", name: "GPT 生图", capability: "image", baseUrl: "https://api.openai.com/v1" },
+    { id: "nano-banana", name: "Nano Banana", capability: "image", baseUrl: "https://generativelanguage.googleapis.com" },
+    { id: "siliconflow-image", name: "硅基流动 SiliconFlow", capability: "image", baseUrl: "https://api.siliconflow.cn/v1" },
+    { id: "deepseek", name: "DeepSeek", capability: "text", baseUrl: "https://api.deepseek.com" },
+    { id: "qwen", name: "通义千问 Qwen", capability: "text", baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1" },
+    { id: "doubao", name: "豆包 Doubao", capability: "text", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "glm", name: "智谱 GLM", capability: "text", baseUrl: "https://open.bigmodel.cn/api/paas/v4" },
+    { id: "kimi", name: "月之暗面 Kimi", capability: "text", baseUrl: "https://api.moonshot.cn/v1" },
+    { id: "minimax-text", name: "MiniMax 文字", capability: "text", baseUrl: "https://api.minimax.cn/v1" },
+    { id: "openai", name: "OpenAI GPT", capability: "text", baseUrl: "https://api.openai.com/v1" },
+    { id: "gemini", name: "Google Gemini", capability: "text", baseUrl: "https://generativelanguage.googleapis.com" },
+    { id: "openrouter", name: "OpenRouter", capability: "text", baseUrl: "https://openrouter.ai/api/v1" },
+    { id: "grok", name: "xAI Grok", capability: "text", baseUrl: "https://api.x.ai/v1" },
+];

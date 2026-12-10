@@ -13,6 +13,7 @@
 + [调整] 右上角 GitHub 图标链接改为本 fork（YifanStudio/infinite-canvas），不再指向原作者仓库。
 + [新增] Agent 面板增加 Claude / Codex 页签（各保留自己的对话记录）、4 条快捷愿望、模型切换（快捷填写 DeepSeek / Agnes / Kimi / 智谱 GLM / Anthropic 官方 API / 自定义填写，测试连接后保存并使用，支持同一 Agent 多连接手动切换）、视频/图片/配音/文字生成接口下拉（默认跟随画布，配音保留下载本机配音入口、文字可不选）；Claude Code 一键安装与会员登录在网页版如实显示需要桌面版，未连接的模型如实显示未连接。
 + [新增] 画布底部工具栏“上传资产”旁增加“导入链接”：粘贴直接媒体文件链接（图片/视频/音频）即可下载并在画布中心新建节点，同时存入资产库；粘贴抖音分享链接时如实提示需要配置抖音开放平台连接（暂未配置），不爬取、不伪造导入。
++ [新增] 渠道新增页增加 23 个常用渠道预设（MiniMax 语音/图片/文字、海螺 MiniMax 视频、Seedance 视频、可灵 Kling 视频、Vidu 视频、万相 Wan 视频/图片、Seedream 图片、Flux 图片、GPT 生图、Nano Banana、硅基流动、DeepSeek、通义千问、豆包、智谱 GLM、Kimi、OpenAI GPT、Google Gemini、OpenRouter、xAI Grok），点选后自动填写渠道名称和服务地址，填写 API Key 后拉取模型列表；模型只来自拉取或手动添加，不预置模型名。
 
 ## v1.0.0 - 2026-11-24
 

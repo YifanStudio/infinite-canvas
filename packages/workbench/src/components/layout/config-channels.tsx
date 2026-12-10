@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
 import { channelSponsors, type ChannelSponsor } from "@workbench/constant/channel-sponsors";
+import { channelPresetCapabilityLabels, channelPresets, type ChannelPreset } from "@workbench/constant/channel-presets";
 import { createModelChannel, createModelGroup, normalizeChannelModels, updateChannels, useConfigStore } from "@workbench/stores/use-config-store";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelEditorPanel } from "./channel-editor-panel";
@@ -40,6 +41,12 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
         const current = useConfigStore.getState().config.channels.find((channel) => channel.id === selectedChannel.id) ?? selectedChannel;
         updateChannel({ ...current, name: sponsor.name, baseUrl: sponsor.baseUrl });
         toast.success(`当前已切换到「${sponsor.name}」赞助商渠道`, { ...workbenchMessageOptions.success, id: "channel-sponsor" });
+    };
+    const applyPreset = (preset: ChannelPreset) => {
+        if (!selectedChannel) return;
+        const current = useConfigStore.getState().config.channels.find((channel) => channel.id === selectedChannel.id) ?? selectedChannel;
+        updateChannel({ ...current, name: preset.name, baseUrl: preset.baseUrl });
+        toast.success(`当前已切换到「${preset.name}」渠道`, { ...workbenchMessageOptions.success, id: "channel-preset" });
     };
     const addGroup = (channel: ModelChannel) => {
         const group = createModelGroup({ name: `分组 ${channel.groups.length + 1}` });
@@ -115,13 +122,46 @@ export function ConfigChannels({ signal }: { signal: AbortSignal }) {
                     </div> : null}
                     <div className="min-h-0 min-w-0 flex-1">
                         {selectedChannel ? <ChannelEditorPanel key={`${selectedChannel.id}:${groupId ?? ""}`} channel={selectedChannel} groupId={groupId} onChange={updateChannel} newChannel={newChannel}
-                            sponsors={newChannel ? <ChannelSponsorPicker onPick={applySponsor} /> : undefined} /> : <div className="flex h-full flex-col">
+                            sponsors={newChannel ? <>
+                                <ChannelPresetPicker onPick={applyPreset} />
+                                <ChannelSponsorPicker onPick={applySponsor} />
+                            </> : undefined} /> : <div className="flex h-full flex-col">
                             <h2 className="m-0 flex h-14 shrink-0 items-center border-b border-(--channel-line) px-4 text-sm font-semibold">模型</h2>
                             <div className="flex flex-1 items-center justify-center px-6 text-sm text-muted-foreground">选择渠道和分组，管理模型及调用方式。</div>
                         </div>}
                     </div>
                 </div>
             </div>
+        </div>
+    </div>;
+}
+
+function ChannelPresetPicker({ onPick }: { onPick: (preset: ChannelPreset) => void }) {
+    const groups = (["audio", "video", "image", "text"] as const).map((capability) => ({ capability, presets: channelPresets.filter((preset) => preset.capability === capability) })).filter((group) => group.presets.length);
+    return <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-w-0 shrink-0 items-center justify-between gap-4">
+            <h2 className="m-0 shrink-0 text-sm font-semibold">常用渠道</h2>
+            <p className="m-0 min-w-0 truncate text-right text-xs text-(--channel-secondary)">选择后自动填写渠道名称和服务地址；填写 API Key 后拉取模型列表。</p>
+        </div>
+        <div className="thin-scrollbar mt-4 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain pr-1">
+            {groups.map(({ capability, presets }) => <section key={capability}>
+                <h3 className="m-0 mb-2 text-xs font-semibold text-(--channel-secondary)">{channelPresetCapabilityLabels[capability]}</h3>
+                <div className="grid content-start gap-3 sm:grid-cols-2">
+                    {presets.map((preset) => {
+                        return <div key={preset.id} className="flex min-w-0 items-center rounded-xl border border-(--channel-line) transition-colors hover:bg-(--settings-hover)">
+                            <button type="button" onClick={() => onPick(preset)} className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-semibold">{preset.name}</span>
+                                    <span className="mt-0.5 block truncate text-xs text-(--channel-secondary)">{sponsorHost(preset.baseUrl)}</span>
+                                </span>
+                            </button>
+                            <div className="mr-3 flex shrink-0 items-center gap-2">
+                                <Button type="button" size="xs" onClick={() => onPick(preset)}>使用</Button>
+                            </div>
+                        </div>;
+                    })}
+                </div>
+            </section>)}
         </div>
     </div>;
 }
