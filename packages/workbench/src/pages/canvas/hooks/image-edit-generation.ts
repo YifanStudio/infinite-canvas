@@ -17,6 +17,7 @@ import { executeCommand } from "@workbench/lib/plugins/commands";
 import { pluginRegistry } from "@workbench/lib/plugins/registry";
 import { imageReferenceLabel } from "@workbench/lib/image-reference-prompt";
 import { requestEdit } from "@workbench/services/api/image";
+import { endCanvasRecordSubmission, finishCanvasImageSlot, startCanvasImageRecord, storedImageFromPrepared, type CanvasRecordRef } from "@workbench/services/canvas-generation-records";
 import { useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import type { useCanvasTasks } from "../use-canvas-tasks";
 
@@ -75,6 +76,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
         let canceled = false;
         let targetLost = false;
         let resultAccepted = false;
+        let editRecord: CanvasRecordRef | null = null;
         const revision = session.getSnapshot().revision;
         const checkNodes = () => {
             if (signal.aborted) return;
@@ -92,6 +94,8 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             if (targetLost || event.removedNodeIds?.includes(nodeId)) controller.abort(new PluginError("PLUGIN_INACTIVE"));
         });
         try {
+            const startedRecord = config ? await startCanvasImageRecord({ prompt, model: config.model, config, references, sessionId: session.projectId, slotIds: [childId] }) : null;
+            editRecord = startedRecord?.ref ?? null;
             let generationMetadata: ReturnType<typeof buildImageGenerationMetadata> | undefined;
             const image = mask && await prepareImage(mask.maskDataUrl, signal);
             {
@@ -104,7 +108,7 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
                     references.push({ id: maskId, name: "mask.png", type: image.mimeType || "image/png", dataUrl: image.url, storageKey: image.storageKey });
                 }
                 generationMetadata = config ? buildImageGenerationMetadata("edit", config, 1, references) : undefined;
-                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? { prompt, status: "loading", ...generationMetadata } : { prompt } });
+                nodes.push({ id: childId, type: CanvasNodeType.Image, title: mask ? mask.prompt.slice(0, 32) || "局部编辑结果" : buildAngleLabel((input as AngleInput).params), position: { x: node.position.x + node.width + 96, y: node.position.y }, width: size.width, height: size.height, metadata: generate ? { prompt, status: "loading", ...(editRecord ? { generationRecord: editRecord } : {}), ...generationMetadata } : { prompt } });
                 signal.throwIfAborted();
                 if (generate) {
                     generation.startGenerationRequest(childId, node.id, childId, controller, context.signal);
@@ -122,15 +126,19 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             await executeCommand(nodeOpenPanel, { nodeId: childId }, { scope: context.scope, signal, session });
             if (config) {
                 const options = generation.task.options(childId, node.id, signal);
+                let editUploaded: PreparedImage | null = null;
+                const startedAt = performance.now();
                 const image = (await requestEdit(config, prompt, references, options))[0];
                 signal.throwIfAborted();
                 const applied = await generation.applyImageResult({ nodeId: childId, signal, taskId: options.taskId }, image.dataUrl, (nodes, uploaded) => {
                     checkNodes();
                     signal.throwIfAborted();
+                    editUploaded = uploaded;
                     const imageSize = fitNodeSize(uploaded.width, uploaded.height, size.width, size.height);
                     return nodes.map((item) => item.id === childId && item.type === CanvasNodeType.Image ? { ...item, ...imageSize, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item);
                 }, () => { resultAccepted = true; });
                 if (!applied) throw new PluginError("PLUGIN_NOT_FOUND");
+                if (editRecord && editUploaded) void finishCanvasImageSlot(editRecord, childId, { image: storedImageFromPrepared(childId, editUploaded, startedAt) }, Date.now() - editRecord.createdAt);
                 signal.throwIfAborted();
             }
         } catch (error) {
@@ -138,10 +146,12 @@ export function createImageEditCommands(generation: ImageEditGeneration) {
             canceled = signal.aborted || isGenerationCanceled(error);
             if (generate && created && !resultAccepted && !canceled && !session.signal.aborted) {
                 const errorDetails = error instanceof ModelExecutionError ? error.message : getPluginErrorMessage(error);
+                if (editRecord) void finishCanvasImageSlot(editRecord, childId, { error: errorDetails }, Date.now() - editRecord.createdAt);
                 session.updateDocument((document) => ({ ...document, nodes: document.nodes.map((item) => item.id === childId ? { ...item, metadata: { ...item.metadata, status: "error", errorDetails } } : item) }), { source: { kind: "system", id: "generation" }, history: false });
             }
             throw error;
         } finally {
+            if (editRecord) endCanvasRecordSubmission(editRecord);
             unsubscribe();
             unsubscribeRegistry();
             unsubscribeHistory();

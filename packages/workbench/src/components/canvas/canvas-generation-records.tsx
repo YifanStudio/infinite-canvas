@@ -8,7 +8,7 @@ const STATUS_LABEL: Record<CreateLog["status"], string> = { pending: "生成中"
 
 /**
  * 画布内的生成记录：读创作页同一份生成记录（生图/视频/音频），不伪造记录。
- * 画布节点直接生成的记录暂未写入这份存储，这里只显示已有的创作记录。
+ * 画布节点直接生成的记录也会写入这份存储（文本生成没有记录可写）。
  */
 export function CanvasGenerationRecords({ open, onUsePrompt }: { open: boolean; onUsePrompt: (prompt: string, kind: CreateKind) => void }) {
     const [logs, setLogs] = useState<CreateLog[]>([]);

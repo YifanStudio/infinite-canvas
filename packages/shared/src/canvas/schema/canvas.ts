@@ -66,6 +66,7 @@ export const nodeMetadataSchema = z.object({
     videoMode: z.string().optional(),
     firstFrameNodeId: z.string().optional(),
     lastFrameNodeId: z.string().optional(),
+    generationRecord: z.object({ kind: z.enum(["image", "video", "audio"]), id: z.string(), generationId: z.string(), createdAt: z.number() }).optional(),
     audioVoice: z.string().optional(),
     audioFormat: z.string().optional(),
     audioSpeed: z.string().optional(),
