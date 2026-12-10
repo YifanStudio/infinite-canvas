@@ -501,6 +501,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const infoNode = nodeInfo ? nodeById.get(nodeInfo.nodeId) || null : null;
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
+    const isSingleGroupSelected = selectedNodeIds.size === 1 && selectedNodes.length === 1 && selectedNodes[0]?.type === CanvasNodeType.Group;
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const relatedHighlight = useMemo(() => {
         const nodeIds = new Set<string>();
@@ -1225,7 +1226,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     onLeave={hideNodeToolbar}
                 />
 
-                {hasMultipleSelectedNodes && !selectionBox ? (
+                {(hasMultipleSelectedNodes || isSingleGroupSelected) && !selectionBox ? (
                     <CanvasSelectionToolbar
                         nodes={selectedNodes}
                         viewport={viewport}
@@ -1237,7 +1238,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 <PluginPanels />
                 {view ? <CanvasToolbar session={session} view={view} onOpenLinkImport={() => setLinkImportOpen(true)} onOpenGenerationRecords={() => setRecordsOpen(true)} /> : null}
 
-                {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
+                {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} lifted={nodes.length > 0} /> : null}
 
                 {contextMenu ? (
                     <CanvasNodeContextMenu

@@ -1,8 +1,12 @@
-import { Group, Plus, Trash2, Ungroup } from "lucide-react";
+import { Download, Group, Plus, Trash2, Ungroup } from "lucide-react";
+import { toast } from "sonner";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, menus, nodeDuplicate } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { hostActions } from "./host-actions";
+import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CanvasSession } from "./canvas-session";
 
 export function registerCanvasNodeMenus(session: CanvasSession) {
@@ -36,7 +40,26 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                         },
                     });
                 }
-                if (target.location === "canvas.selectionToolbar") return [...actions, ...items];
+                if (target.location === "canvas.selectionToolbar") {
+                    const snapshotNodes = canvas.getSnapshot().nodes;
+                    const selectedGroupIds = new Set(snapshotNodes.filter((node) => selected.has(node.id) && node.type === CanvasNodeType.Group).map((node) => node.id));
+                    const groupMemberIds = snapshotNodes.filter((node) => node.type !== CanvasNodeType.Group && node.metadata?.groupId != null && selectedGroupIds.has(node.metadata.groupId)).map((node) => node.id);
+                    if (groupMemberIds.length) {
+                        actions.push({
+                            id: "builtin:download-group", type: "action", icon: <Download className="size-4" />, title: "批量单独下载", tooltip: "将组内每个元素单独下载为一个文件",
+                            run: async () => {
+                                const notice = toast.loading("正在导出组内元素…", { className: "workbench-message", duration: Infinity });
+                                try {
+                                    await hostActions.canvasExportNodes({ nodeIds: groupMemberIds }, ctx.signal);
+                                    if (!ctx.signal.aborted) toast.success(`已导出 ${groupMemberIds.length} 个元素`, workbenchMessageOptions.success);
+                                } catch (error) {
+                                    if (!ctx.signal.aborted) { console.error("[canvas] export group members", error); toast.error("组内元素未能完整导出，请确认元素和原文件仍可用后重试。", workbenchMessageOptions.error); }
+                                } finally { toast.dismiss(notice); }
+                            },
+                        });
+                    }
+                    return [...actions, ...items];
+                }
                 return [...actions, {
                     id: "builtin:duplicate", type: "action", icon: <Plus />, title: "复制",
                     disabled: !ctx.commands.canExecute(nodeDuplicate, { nodeId: target.nodeId }, options),

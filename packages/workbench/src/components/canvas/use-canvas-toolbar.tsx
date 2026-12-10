@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Hand, History, Link2, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Hand, History, LayoutGrid, Link2, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import type { PluginMenu, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
-import { canvasDeleteNodes, canvasFocusNode, canvasRedo, canvasUndo, commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
+import { canvasApply, canvasDeleteNodes, canvasFocusNode, canvasRedo, canvasUndo, commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
+import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import type { CanvasViewController } from "@workbench/lib/canvas/canvas-view";
 import { getNodePluginId, listNodeDefinitions } from "@workbench/lib/canvas/node-registry";
@@ -13,6 +14,29 @@ import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { getPluginContributions } from "@workbench/lib/plugins/runtime";
 
 export type CanvasToolbarPanel = "appearance" | "extensions" | null;
+
+// 把顶层节点（不含组内成员，成员会随组一起移动）按现有位置排成整齐的网格。
+function tidyLayoutItems(nodes: CanvasNodeData[]) {
+    const topLevel = nodes.filter((node) => node.metadata?.groupId == null).sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
+    if (topLevel.length < 2) return [];
+    const gap = 48;
+    const columns = Math.ceil(Math.sqrt(topLevel.length));
+    const columnWidths: number[] = [];
+    const rowHeights: number[] = [];
+    topLevel.forEach((node, index) => {
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        columnWidths[column] = Math.max(columnWidths[column] ?? 0, node.width);
+        rowHeights[row] = Math.max(rowHeights[row] ?? 0, node.height);
+    });
+    const startX = Math.min(...topLevel.map((node) => node.position.x));
+    const startY = Math.min(...topLevel.map((node) => node.position.y));
+    const columnX: number[] = [];
+    const rowY: number[] = [];
+    columnWidths.forEach((width, column) => { columnX[column] = column === 0 ? startX : columnX[column - 1] + columnWidths[column - 1] + gap; });
+    rowHeights.forEach((height, row) => { rowY[row] = row === 0 ? startY : rowY[row - 1] + rowHeights[row - 1] + gap; });
+    return topLevel.map((node, index) => ({ id: node.id, x: columnX[index % columns], y: rowY[Math.floor(index / columns)] }));
+}
 
 export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, reportError: (text: string) => void, onOpenLinkImport: () => void, onOpenGenerationRecords: () => void) {
     const signal = AbortSignal.any([session.signal, view.scope.signal]);
@@ -48,6 +72,11 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
                 { id: "builtin:focus", type: "action", title: "居中聚焦", disabled: !snapshot.selection.nodeIds.length, icon: <LocateFixed />, run: () => {
                     const nodeId = canvas.getSelectedIds()[0];
                     if (nodeId) return ctx.commands.execute(canvasFocusNode, { nodeId }, options).catch((error) => failed(error, "暂时无法定位节点，请重试。"));
+                } },
+                { id: "builtin:tidy-layout", type: "action", title: "整理布局", disabled: snapshot.nodes.filter((node) => node.metadata?.groupId == null).length < 2, icon: <LayoutGrid />, run: () => {
+                    const items = tidyLayoutItems(canvas.getSnapshot().nodes);
+                    if (!items.length) return Promise.resolve();
+                    return ctx.commands.execute(canvasApply, { ops: [{ type: "move_nodes", items }] }, options).catch((error) => failed(error, "暂时无法整理布局，请重试。"));
                 } },
                 { id: "builtin:upload", type: "action", title: "上传资产", icon: <Upload />, run: () => hostActions.canvasOpenMediaPicker({ position: view.getCenter() }).catch((error) => failed(error, "暂时无法选择媒体文件，请重试。")) },
                 { id: "builtin:import-link", type: "action", title: "导入链接", icon: <Link2 />, run: () => onOpenLinkImport() },

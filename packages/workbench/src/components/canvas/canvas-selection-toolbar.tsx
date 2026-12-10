@@ -4,14 +4,14 @@ import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 
 import { nodeBounds } from "@infinite-canvas/shared/canvas/ops/groups";
 import { usePluginMenu } from "@workbench/hooks/use-plugin-menu";
-import type { CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { ViewportTransform } from "@workbench/types/canvas";
 
 const SELECTION_PAD = 14;
 
 export function CanvasSelectionToolbar({ nodes, viewport, showToolbar }: { nodes: CanvasNodeData[]; viewport: ViewportTransform; showToolbar: boolean }) {
     const { items, theme, execute, renderItemContent } = usePluginMenu({ location: "canvas.selectionToolbar", nodeIds: nodes.map((node) => node.id) }, []);
-    if (nodes.length < 2) return null;
+    if (!nodes.length || (nodes.length === 1 && nodes[0].type !== CanvasNodeType.Group)) return null;
 
     const bounds = nodeBounds(nodes);
     const left = viewport.x + bounds.left * viewport.k - SELECTION_PAD;
