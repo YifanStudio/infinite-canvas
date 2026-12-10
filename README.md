@@ -24,6 +24,8 @@
 
 无限画布是一款面向图片创作的开源工作台。它把画布编排、AI 图片生成、参考图编辑、对话助手、提示词库和素材沉淀放在同一个界面里，适合用来探索视觉方案并连续迭代图片结果。
 
+> 本仓库是 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) v1.0.0（commit `1bdfe924`）的 fork，品牌暂用「无限画布」，最终名称未定。原作者版权与 MIT 许可声明见 [LICENSE](LICENSE)。
+
 > [!CAUTION]
 > 项目目前处于开发阶段，不保证历史数据兼容。各种本地存储格式都可能直接调整，欢迎关注后续更新。
 >

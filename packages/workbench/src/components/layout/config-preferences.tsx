@@ -7,6 +7,7 @@ import { useId, useState } from "react";
 import type { ModelCapability } from "@infinite-canvas/shared/models";
 import { ModelPicker } from "@workbench/components/model-picker";
 import { generationOptionCatalog, normalizeGenerationOptions, type GenerationOptionCategory } from "@workbench/lib/generation-options";
+import { clampVideoSeconds, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN } from "@workbench/lib/media-size";
 import { useConfigStore } from "@workbench/stores/use-config-store";
 import styles from "./app-config-modal.module.css";
 import { SettingsNetworkSwitch } from "./settings-network-controls";
@@ -78,6 +79,12 @@ export function ConfigPreferences() {
                 <Input id={`${sectionId}-count`} className="settings-network-field" type="number" min={1} max={15} aria-describedby={`${sectionId}-count-help`} value={config.canvasImageCount}
                     onChange={(event) => updateConfig("canvasImageCount", event.target.value)} onBlur={(event) => updateConfig("canvasImageCount", normalizeImageCount(event.target.value))} />
                 <p id={`${sectionId}-count-help`} className="min-h-6 text-sm leading-[22px] text-(--channel-tertiary)">新建画布图片节点时使用；创作页张数可在输入框的参数弹窗里选择。</p>
+            </div>
+            <div className="mb-6 min-w-0 max-w-[420px]">
+                <label htmlFor={`${sectionId}-video-seconds`} className="mb-2 block w-fit text-sm leading-[22px]">默认视频时长</label>
+                <Input id={`${sectionId}-video-seconds`} className="settings-network-field" type="number" min={VIDEO_SECONDS_MIN} max={VIDEO_SECONDS_MAX} aria-describedby={`${sectionId}-video-seconds-help`} value={config.videoSeconds}
+                    onChange={(event) => updateConfig("videoSeconds", event.target.value)} onBlur={(event) => updateConfig("videoSeconds", clampVideoSeconds(event.target.value))} />
+                <p id={`${sectionId}-video-seconds-help`} className="min-h-6 text-sm leading-[22px] text-(--channel-tertiary)">新建视频节点与创作页视频生成时使用，{VIDEO_SECONDS_MIN}–{VIDEO_SECONDS_MAX} 秒；单个视频仍可在参数设置里单独调整。</p>
             </div>
         </section>
         <div className="settings-network generation-workspace-controls mb-6 flex min-h-8 items-center justify-between gap-3">

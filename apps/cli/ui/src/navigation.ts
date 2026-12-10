@@ -1,24 +1,47 @@
-import { FileText, Images, Maximize2, MessageSquare } from "lucide-react";
+import { FileText, Home, Image, Images, Maximize2, Send, Settings, Video } from "lucide-react";
 
 export const navigationTools = [
     {
+        slug: "home",
+        label: "首页",
+        icon: Home,
+        to: "/",
+    },
+    {
         slug: "canvas",
-        label: "画布",
+        label: "我的画布",
         icon: Maximize2,
     },
     {
-        slug: "create",
-        label: "创作",
-        icon: MessageSquare,
+        slug: "image",
+        label: "生图工作台",
+        icon: Image,
+        to: "/create?type=image",
     },
     {
-        slug: "assets",
-        label: "资产",
-        icon: Images,
+        slug: "video",
+        label: "视频创作台",
+        icon: Video,
+        to: "/create?type=video",
     },
     {
         slug: "prompts",
-        label: "素材",
+        label: "提示词库",
         icon: FileText,
+    },
+    {
+        slug: "assets",
+        label: "我的资产",
+        icon: Images,
+    },
+    {
+        slug: "accounts",
+        label: "发布账号",
+        icon: Send,
+    },
+    {
+        slug: "config",
+        label: "配置",
+        icon: Settings,
     },
 ] as const;

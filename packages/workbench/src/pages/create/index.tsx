@@ -175,6 +175,8 @@ export default function CreatePage() {
 
     useEffect(() => {
         if (sessionParam || promptParam || runParam) return;
+        const requestedType = searchParams.get("type");
+        if (requestedType === "agent" || requestedType === "image" || requestedType === "video" || requestedType === "audio") setType(requestedType);
         const id = createSessionId();
         setActiveSessionId(id);
         setSearchParams({ session: id }, { replace: true });

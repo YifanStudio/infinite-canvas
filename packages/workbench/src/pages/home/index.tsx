@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type UIEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
-import { Plus } from "lucide-react";
+import { FileText, Image, Layers, Music, Plus, Send, Video } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
@@ -24,7 +25,6 @@ import { useReferencePaste } from "@workbench/hooks/use-reference-paste";
 import { ALL_PROMPTS_OPTION, type Prompt } from "@workbench/services/api/prompts";
 import { savePromptAssets } from "@workbench/services/prompt-assets";
 import { stageCreateDraft } from "@workbench/services/create/draft";
-import { greeting } from "@workbench/lib/greeting";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { useConfigStore, useEffectiveConfig } from "@workbench/stores/use-config-store";
 import type { CreateMode } from "@workbench/services/create/logs";
@@ -33,6 +33,15 @@ type HomeMode = "create" | "canvas";
 
 const HOME_SECTION_EASE = [0.22, 1, 0.36, 1] as const;
 const MATERIALS_LOAD_AHEAD = 480;
+
+const FEATURE_CARDS: { title: string; description: string; icon: LucideIcon; to: string }[] = [
+    { title: "写剧本", description: "剧本、分镜、提示词，AI 自动写", icon: FileText, to: "/create?type=agent" },
+    { title: "出图", description: "商品图、人物三视图、场景图、参考图", icon: Image, to: "/create?type=image" },
+    { title: "出视频", description: "文生视频、图生视频、拆段复刻、尾帧续接", icon: Video, to: "/create?type=video" },
+    { title: "配音配乐", description: "AI 自动配音，可用你自己的声音；拖入音乐自动垫 BGM", icon: Music, to: "/create?type=audio" },
+    { title: "合成成片", description: "自动拉节点连线，按配音对齐，一键合成", icon: Layers, to: "/canvas" },
+    { title: "全平台发布", description: "自动写标题、文案、标签，自动做封面", icon: Send, to: "/accounts" },
+];
 
 export default function HomePage() {
     const navigate = useNavigate();
@@ -110,9 +119,13 @@ export default function HomePage() {
     return <main className="h-full overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)] text-foreground" onScroll={loadMorePrompts}>
         <div className="mx-auto w-full max-w-6xl px-6 pb-16 pt-12 sm:pt-16">
             <header className="text-center">
-                <h1 className="text-balance text-3xl font-semibold tracking-tight sm:text-[38px]">
-                    {greeting()}，今天想要<span className="text-primary">创作</span>什么？
-                </h1>
+                <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">无限画布</h1>
+                <p className="mt-3 text-base text-muted-foreground">一个人 + AI，就是一支内容团队。</p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                    <Button type="button" onClick={() => navigate("/canvas")}>进入画布</Button>
+                    <Button type="button" variant="outline" onClick={() => openConfigDialog(false, "builtin:channels")}>添加账号</Button>
+                    <Button type="button" variant="outline" onClick={() => openConfigDialog(false, "builtin:channels")}>添加模型</Button>
+                </div>
                 <div className="relative mt-8 inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1" aria-label="首页模式">
                     {(["create", "canvas"] as const).map((item) => <button key={item} type="button" aria-pressed={mode === item}
                         className={cn("relative h-9 min-w-32 rounded-full px-6 text-sm transition-colors", mode === item ? "font-medium text-background" : "text-muted-foreground hover:text-foreground")}
@@ -172,6 +185,18 @@ export default function HomePage() {
                     <CanvasDeleteProjectsDialog />
                 </div>}
             </motion.section>
+
+            <section className="mt-16" aria-labelledby="home-features">
+                <h2 id="home-features" className="text-lg font-semibold">全自动，一条龙</h2>
+                <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                    {FEATURE_CARDS.map((card) => <button key={card.title} type="button" onClick={() => navigate(card.to)}
+                        className="rounded-xl border border-border p-5 text-left transition hover:bg-foreground/[0.04]">
+                        <card.icon className="size-5 text-primary" />
+                        <span className="mt-3 block text-base font-semibold">{card.title}</span>
+                        <span className="mt-1 block text-sm leading-6 text-muted-foreground">{card.description}</span>
+                    </button>)}
+                </div>
+            </section>
 
             <section className="mt-16" aria-labelledby="home-materials">
                 <div className="flex items-end justify-between gap-4">
