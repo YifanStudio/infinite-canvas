@@ -24,7 +24,7 @@ const backgroundOptions = [
     { value: "blank", label: "空白", Icon: Square },
 ] as const;
 
-export function CanvasToolbar({ session, view }: { session: CanvasSession; view: CanvasViewController }) {
+export function CanvasToolbar({ session, view, onOpenLinkImport }: { session: CanvasSession; view: CanvasViewController; onOpenLinkImport: () => void }) {
     const rootRef = useRef<HTMLDivElement>(null);
     const project = useCanvasStore((state) => state.projects.find((item) => item.id === session.projectId));
     const colorTheme = useThemeStore((state) => state.theme);
@@ -38,7 +38,7 @@ export function CanvasToolbar({ session, view }: { session: CanvasSession; view:
         if (next) setPanelX(getPanelX(rootRef.current, `builtin:${next}`));
         setPanel(next);
     }, [view]);
-    useCanvasToolbar(session, view, () => panelRef.current, setToolbarPanel);
+    useCanvasToolbar(session, view, () => panelRef.current, setToolbarPanel, onOpenLinkImport);
     const dockStyle = { background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.item, boxShadow: colorTheme === "dark" ? "0 18px 45px rgba(0,0,0,.32)" : "0 16px 40px rgba(28,25,23,.12)" };
     const failed = (error: unknown) => {
         console.error("[canvas] preferences", error);

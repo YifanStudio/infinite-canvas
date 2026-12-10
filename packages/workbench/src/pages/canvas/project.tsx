@@ -25,6 +25,7 @@ import { Minimap } from "@workbench/components/canvas/canvas-mini-map";
 import { CanvasNode } from "@workbench/components/canvas/canvas-node";
 import { CanvasToolbar } from "@workbench/components/canvas/canvas-toolbar";
 import { AssetPickerModal } from "@workbench/components/canvas/asset-picker-modal";
+import { LinkImportDialog } from "@workbench/components/canvas/canvas-link-import-dialog";
 import { CanvasSidePanel } from "@workbench/components/canvas/canvas-side-panel";
 import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-preview";
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
@@ -196,6 +197,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [linkImportOpen, setLinkImportOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
@@ -1070,6 +1072,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         await executeCommand(canvasInsertAsset, { asset, position: getCanvasCenter!() }, { ...commandOptions, signal });
     }, [commandOptions, getCanvasCenter]);
 
+    // 粘贴链接导入：下载好的文件走与拖入上传同一条导入命令，失败时抛出错误由弹窗内联展示。
+    const handleLinkImport = useCallback(async (file: File) => {
+        const before = session.getSnapshot().nodes;
+        const snapshot = await executeCommand(canvasImportMedia, { files: [file], position: getCanvasCenter!() }, commandOptions);
+        if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes, "链接导入");
+    }, [commandOptions, getCanvasCenter, session]);
+
     // Memoize every callback and render function passed to CanvasNode.
     // CanvasNode uses React.memo, but new prop references would invalidate it on every render and rerender every node
     // during click, hover, or viewport changes, which is especially expensive for Markdown. These useCallback values
@@ -1214,7 +1223,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {fullscreenNode && renderPluginPanel(fullscreenNode)}
                 <PluginPanels />
-                {view ? <CanvasToolbar session={session} view={view} /> : null}
+                {view ? <CanvasToolbar session={session} view={view} onOpenLinkImport={() => setLinkImportOpen(true)} /> : null}
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
 
@@ -1257,6 +1266,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 </CanvasDialog>
 
                 <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />
+                <LinkImportDialog open={linkImportOpen} onClose={() => setLinkImportOpen(false)} onImport={handleLinkImport} />
             </section>
         </main>
     );

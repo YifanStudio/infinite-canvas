@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Hand, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Hand, Link2, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import type { PluginMenu, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasDeleteNodes, canvasFocusNode, canvasRedo, canvasUndo, commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -14,7 +14,7 @@ import { getPluginContributions } from "@workbench/lib/plugins/runtime";
 
 export type CanvasToolbarPanel = "appearance" | "extensions" | null;
 
-export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, reportError: (text: string) => void) {
+export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, reportError: (text: string) => void, onOpenLinkImport: () => void) {
     const signal = AbortSignal.any([session.signal, view.scope.signal]);
     signal.throwIfAborted();
     if (view.scope.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
@@ -50,6 +50,7 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
                     if (nodeId) return ctx.commands.execute(canvasFocusNode, { nodeId }, options).catch((error) => failed(error, "暂时无法定位节点，请重试。"));
                 } },
                 { id: "builtin:upload", type: "action", title: "上传资产", icon: <Upload />, run: () => hostActions.canvasOpenMediaPicker({ position: view.getCenter() }).catch((error) => failed(error, "暂时无法选择媒体文件，请重试。")) },
+                { id: "builtin:import-link", type: "action", title: "导入链接", icon: <Link2 />, run: () => onOpenLinkImport() },
                 { id: "builtin:create:separator", type: "separator" },
                 { id: "builtin:extensions", type: "action", title: "扩展节点与工具", icon: <Puzzle />, hidden: !hasExtensions, active: panel === "extensions", run: () => setPanel(getPanel() === "extensions" ? null : "extensions") },
             ];
@@ -73,9 +74,10 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
     return release;
 }
 
-export function useCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void) {
+export function useCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, onOpenLinkImport: () => void) {
     const current = useRef({ getPanel, setPanel });
+    const openLinkImportRef = useRef(onOpenLinkImport);
     useSyncExternalStore(view.subscribe, view.getSnapshot);
-    useLayoutEffect(() => { current.current = { getPanel, setPanel }; });
-    useLayoutEffect(() => registerCanvasToolbar(session, view, () => current.current.getPanel(), (panel) => current.current.setPanel(panel), (text) => { toast.error(text, workbenchMessageOptions.error); }), [session, view]);
+    useLayoutEffect(() => { current.current = { getPanel, setPanel }; openLinkImportRef.current = onOpenLinkImport; });
+    useLayoutEffect(() => registerCanvasToolbar(session, view, () => current.current.getPanel(), (panel) => current.current.setPanel(panel), (text) => { toast.error(text, workbenchMessageOptions.error); }, () => openLinkImportRef.current()), [session, view]);
 }
