@@ -3,6 +3,7 @@ import type { ChannelModel, ModelChannel, ModelGroup, ModelListFormat } from "@i
 import { ModelExecutionError, modelErrorMessages } from "@infinite-canvas/shared/model-http";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { modelCapabilityLabels } from "@workbench/constant/labels";
+import { channelPresetForBaseUrl } from "@workbench/constant/channel-presets";
 import { Button as SettingsButton } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input as SettingsInput } from "@infinite-canvas/plugin-sdk/ui/input";
 import { ChevronRight, CircleAlert, CircleX, CodeXml, LoaderCircle, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
@@ -40,6 +41,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
     const request = useRef<AbortController | null>(null);
     const [callTarget, setCallTarget] = useState<{ model: ChannelModel; trigger: HTMLButtonElement } | null>(null);
     const group = channel.groups.find((item) => item.id === groupId);
+    const presetModelHint = channelPresetForBaseUrl(channel.baseUrl)?.modelHint;
     const keyInputId = useId();
     const [keyDraft, setKeyDraft] = useState<string>();
     const visibleModels = group?.models.filter((model) => model.name.toLowerCase().includes(search.toLowerCase()));
@@ -188,6 +190,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel, spo
                                 {formatControl}
                                 {fetchControl}
                             </div>
+                            {presetModelHint ? <p className="shrink-0 text-xs text-(--channel-secondary)">{presetModelHint}</p> : null}
                             {group.models.length ? <div className="thin-scrollbar grid min-h-0 min-w-0 flex-1 content-start gap-2 overflow-auto overscroll-contain">
                                 {visibleModels?.length ? visibleModels.map((model) => {
                                     const script = scripts.find((item) => item.id === (model.scriptId ?? defaultCallScriptId(model.name, model.capability)) && item.capability === model.capability);

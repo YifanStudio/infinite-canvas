@@ -5,7 +5,15 @@ export type ChannelPreset = {
     name: string;
     capability: ModelCapability;
     baseUrl: string;
+    /** 手动添加模型时提示应填的模型名（只给需要填模型 ID 的渠道）。 */
+    modelHint?: string;
 };
+
+/** 按服务地址找到对应的常用渠道预设（服务地址完全一致才算）。 */
+export function channelPresetForBaseUrl(baseUrl: string) {
+    const normalized = baseUrl.replace(/\/+$/, "").toLowerCase();
+    return channelPresets.find((preset) => preset.baseUrl.toLowerCase() === normalized);
+}
 
 export const channelPresetCapabilityLabels: Record<ModelCapability, string> = {
     audio: "音频",
@@ -17,7 +25,7 @@ export const channelPresetCapabilityLabels: Record<ModelCapability, string> = {
 export const channelPresets: ChannelPreset[] = [
     { id: "minimax-voice", name: "MiniMax 语音", capability: "audio", baseUrl: "https://api.minimax.cn" },
     { id: "minimax-video", name: "海螺 MiniMax 视频", capability: "video", baseUrl: "https://api.minimax.cn" },
-    { id: "seedance-video", name: "Seedance 视频", capability: "video", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
+    { id: "seedance-video", name: "Seedance 视频", capability: "video", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", modelHint: "模型 ID 如 doubao-seedance-2-5-260628（Seedance 2.5），2.0 系列为 doubao-seedance-2-0-260128" },
     { id: "kling-video", name: "可灵 Kling 视频", capability: "video", baseUrl: "https://api-beijing.klingai.com" },
     { id: "vidu-video", name: "Vidu 视频", capability: "video", baseUrl: "https://api.vidu.cn" },
     { id: "wan-video", name: "万相 Wan 视频", capability: "video", baseUrl: "https://dashscope.aliyuncs.com" },

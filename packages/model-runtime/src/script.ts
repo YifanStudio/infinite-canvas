@@ -51,7 +51,8 @@ export type ScriptHost = {
 
 export function buildModelApiUrl(baseUrl: string, path: string) {
     const base = baseUrl.replace(/\/+$/, "");
-    return `${base.toLowerCase().endsWith("/v1") ? base : `${base}/v1`}${path}`;
+    // 火山方舟的根地址自带 /api/v3，不再补 /v1，否则模型列表与对话地址都会错。
+    return `${base.toLowerCase().endsWith("/v1") || base.toLowerCase().endsWith("/api/v3") ? base : `${base}/v1`}${path}`;
 }
 
 function pluginHeaders(extra?: Record<string, string>, hasJsonBody = false): Record<string, string> {
