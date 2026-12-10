@@ -11,6 +11,7 @@
 + [调整] 移除 README 与文档中原作者的联系方式（邮箱、QQ、赞助与社群入口），保留 MIT 版权声明与 fork 来源说明。
 + [调整] README 与应用品牌改为 Everboard，克隆与徽标链接指向本 fork（YifanStudio/infinite-canvas），移除原作者的 Trendshift 徽标。
 + [调整] 右上角 GitHub 图标链接改为本 fork（YifanStudio/infinite-canvas），不再指向原作者仓库。
++ [新增] Agent 面板增加 Claude / Codex 页签（各保留自己的对话记录）、4 条快捷愿望、模型切换（快捷填写 DeepSeek / Agnes / Kimi / 智谱 GLM / Anthropic 官方 API / 自定义填写，测试连接后保存并使用，支持同一 Agent 多连接手动切换）、视频/图片/配音/文字生成接口下拉（默认跟随画布，配音保留下载本机配音入口、文字可不选）；Claude Code 一键安装与会员登录在网页版如实显示需要桌面版，未连接的模型如实显示未连接。
 
 ## v1.0.0 - 2026-11-24
 

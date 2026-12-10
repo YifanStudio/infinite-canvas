@@ -25,7 +25,8 @@ export function AgentHistoryView() {
     const list = useRef<HTMLDivElement>(null);
     const busy = useAgentStore((state) => Boolean(state.runningThreadId));
     const panelOpen = useAgentStore((state) => state.panelOpen);
-    const items = threads.filter((thread) => thread.projectId === projectId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const agentTab = useAgentStore((state) => state.agentTab);
+    const items = threads.filter((thread) => thread.projectId === projectId && (thread.agent ?? "claude") === agentTab).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (confirmation && (!panelOpen || !items.some((thread) => thread.id === confirmation.id))) setConfirmation(null);
     return (
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -34,7 +35,7 @@ export function AgentHistoryView() {
                 const disabled = busy || storageError || receiving.has(thread.id);
                 const close = () => setConfirmation((current) => current?.id === thread.id && current === confirmation ? null : current);
                 return <div key={thread.id} className="group flex items-center gap-1 rounded-lg px-2 hover:bg-black/5 dark:hover:bg-white/10" style={{ background: thread.id === activeThreadId ? theme.toolbar.activeBg : undefined }}>
-                    <button type="button" disabled={disabled || Boolean(deletion)} aria-current={thread.id === activeThreadId} className="min-w-0 flex-1 py-3 text-left disabled:opacity-50" onClick={() => { useAgentChatStore.getState().selectThread(projectId, thread.id); useAgentStore.getState().setAgentState({ activeTab: "chat" }); }}>
+                    <button type="button" disabled={disabled || Boolean(deletion)} aria-current={thread.id === activeThreadId} className="min-w-0 flex-1 py-3 text-left disabled:opacity-50" onClick={() => { useAgentChatStore.getState().selectThread(projectId, thread.id); useAgentStore.getState().setAgentState({ activeTab: "chat", agentTab: thread.agent ?? "claude" }); }}>
                         <div className="truncate text-sm">{thread.title}</div>
                         <div className="mt-1 text-xs" style={{ color: theme.node.muted }}>{dayjs(thread.updatedAt).format("YYYY-MM-DD HH:mm:ss")}</div>
                         {deletion || notice?.id === thread.id ? <div role="status" className="mt-1 text-xs">{deletion === "pending" ? "正在删除对话…" : deletion ? "删除未完成，请重试。" : notice?.text}</div> : null}

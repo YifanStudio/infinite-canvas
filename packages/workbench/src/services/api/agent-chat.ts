@@ -6,7 +6,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { agentHistoryReady, confirmChatSubmission, useAgentChatStore, type AgentChatImage, type AgentChatItem, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
-import { channelWrites, resolveModelRequestConfig, useConfigStore } from "@workbench/stores/use-config-store";
+import { channelWrites, findGroupModel, resolveModelRequestConfig, useConfigStore, type AiConfig } from "@workbench/stores/use-config-store";
 import { callScriptsReady } from "@workbench/stores/use-call-script-store";
 import { createCanvasTools } from "@workbench/lib/agent/canvas-tools";
 import { runModelCall } from "./model-plugin";
@@ -14,12 +14,36 @@ import type { TextAgentResult } from "./text-agent";
 
 const instructions = "你是Everboard助手。先用 canvas_get_state 读取精简概览，需要完整内容时用 canvas_get_nodes 按 ID 查询；选中内容用 selectedOnly，批量修改用 canvas_apply_ops。写操作只返回本次变化，无需每次再读取全图。用 canvas_list_models 查询模型，不猜模型名；生成统一用 canvas_create_generation_flow，autoRun=true 提交生成，false 只创建流程。只操作当前项目，尊重节点原始内容与图片比例。需要分组时用 canvas_apply_ops 的 group_nodes 创建真实组，不要用文本标题代替；成员用 set_group_members 调整，ungroup_nodes 解散。移动组会带动成员，删除组会保留成员。用户上传的参考图可以直接查看；将原图或「我的素材」放入画布时用 canvas_insert_media（参考图传 storageKey，素材传 assetId），不要重画、编造图片地址或编码。需要早先的参考图时用 canvas_list_references；要判断图片内容或生成结果时用 canvas_view_image；插入后返回的节点 ID 可以用于生成流程的 referenceNodeIds。生成任务提交后使用 generation_get_status 查询结果，不要把已提交说成已完成。工具失败或操作中断后先确认画布实际状态，不重复提交付费生成。不要向用户暴露密钥、内部错误或工具的原始响应。使用中文回答。";
 
+/** 把 Agent 面板「生成接口」里单独指定的模型告诉 Agent；未指定时跟随画布默认模型，不额外说明。 */
+export function buildAgentInstructions(config: AiConfig): string {
+    const describe = (value: string) => {
+        const found = findGroupModel(config, value);
+        return found ? `${found.model.name}（${found.channel.name}）` : null;
+    };
+    const lines: string[] = [];
+    const video = config.agentGenerationVideo ? describe(config.agentGenerationVideo) : null;
+    if (video) lines.push(`视频生成优先用 ${video}，不要用画布默认视频模型。`);
+    const image = config.agentGenerationImage ? describe(config.agentGenerationImage) : null;
+    if (image) lines.push(`图片生成优先用 ${image}，不要用画布默认图片模型。`);
+    if (config.agentGenerationAudio === "local-tts") lines.push("配音优先用本机配音；本机配音需要桌面版，网页版不要假装已经配好，告诉用户需要桌面版。");
+    else {
+        const audio = config.agentGenerationAudio ? describe(config.agentGenerationAudio) : null;
+        if (audio) lines.push(`配音优先用 ${audio}，不要用画布默认配音模型。`);
+    }
+    if (config.agentGenerationText === "none") lines.push("文字内容直接由你写，不要另外创建文本生成节点。");
+    else {
+        const text = config.agentGenerationText ? describe(config.agentGenerationText) : null;
+        if (text) lines.push(`文字生成优先用 ${text}，不要用画布默认文字模型。`);
+    }
+    return lines.length ? `${instructions}\n生成接口：${lines.join(" ")}` : instructions;
+}
+
 type AgentMessageOptions = { images?: AgentChatImage[]; compact?: boolean; submission?: ChatSubmission; signal?: AbortSignal; onSaved?: (state: "current" | "advanced" | "previous") => void; onSaveError?: (error: unknown) => void };
 
 export function createChatSubmission(projectId: string, prompt: string, images?: AgentChatImage[], reservedThread?: string, previous?: ChatSubmission): ChatSubmission {
     const selected = useAgentChatStore.getState().activeThreadIds[projectId];
     return {
-        projectId, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, images: images?.map((image) => ({ ...image })) },
+        projectId, agent: useAgentStore.getState().agentTab, selected, threadId: selected ?? reservedThread ?? nanoid(), item: { id: previous?.item.id ?? nanoid(), role: "user", text: prompt, images: images?.map((image) => ({ ...image })) },
         previous: previous?.item, base: previous?.write?.before,
         message: { role: "user", content: images?.length ? [
             { type: "text", text: formatChatImagePrompt(prompt, images) },
@@ -130,7 +154,7 @@ async function runAgentMessage(projectId: string, threadId: string, options: Age
             script: requestConfig.script,
             config: requestConfig,
             tools: await createCanvasTools(projectId, signal),
-            messages: [{ role: "system", content: `${instructions}\n当前项目：${projectId}\n${config.systemPrompt}` }, ...contextMessages],
+            messages: [{ role: "system", content: `${buildAgentInstructions(config)}\n当前项目：${projectId}\n${config.systemPrompt}` }, ...contextMessages],
             signal,
             contextTokens,
             compactContext: options.compact,

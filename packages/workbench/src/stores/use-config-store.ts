@@ -26,6 +26,11 @@ export type AiConfig = {
     videoModel: string;
     textModel: string;
     audioModel: string;
+    /** Agent 发起生成时各任务用的模型：空表示跟随画布（用上面的默认模型）。 */
+    agentGenerationVideo: string;
+    agentGenerationImage: string;
+    agentGenerationAudio: string;
+    agentGenerationText: string;
     audioVoice: string;
     audioFormat: string;
     audioSpeed: string;
@@ -66,6 +71,10 @@ export const defaultConfig: AiConfig = {
     videoModel: "",
     textModel: "",
     audioModel: "",
+    agentGenerationVideo: "",
+    agentGenerationImage: "",
+    agentGenerationAudio: "",
+    agentGenerationText: "",
     audioVoice: "alloy",
     audioFormat: "mp3",
     audioSpeed: "1",

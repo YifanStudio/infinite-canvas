@@ -4,7 +4,7 @@ import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { Textarea } from "@infinite-canvas/plugin-sdk/ui/textarea";
-import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Gauge, ImagePlus, Square } from "lucide-react";
+import { ArrowDownLeft, ArrowUp, ArrowUpRight, ChartPie, Download, Gauge, ImagePlus, Square } from "lucide-react";
 import { Conversation, ConversationContent, ConversationScrollButton } from "@workbench/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@workbench/components/ai-elements/message";
 import { Shimmer } from "@workbench/components/ai-elements/shimmer";
@@ -18,14 +18,17 @@ import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-sto
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
+import { activeAgentConnection, switchAgentTab, useAgentConnectionStore } from "@workbench/stores/use-agent-connection-store";
 import { AgentChatSettings } from "./agent-chat-settings";
+import { AgentGenerationInterfaces } from "./agent-generation-interfaces";
+import { AgentModelSwitch } from "./agent-model-switch";
 import { AgentChatImages } from "./agent-chat-images";
 import { useAgentImages } from "./use-agent-images";
 import "./agent-chat.css";
 
 const tokenCountFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
-const starterPrompts = ["帮我整理当前画布上的节点", "根据画布内容写一段分镜文案", "用现有图片生成一组风格统一的新图"];
+const quickWishes = ["把这条视频拆段复刻", "按剧本一段一段续接视频", "给这段文案配上我的声音", "把选中的镜头合成视频"];
 
 const toolLabels: Record<string, string> = {
     canvas_get_state: "读取画布", canvas_get_nodes: "读取节点详情", canvas_list_models: "查看模型", canvas_apply_ops: "编排画布",
@@ -52,6 +55,15 @@ export function AgentChat() {
     const fileRef = useRef<HTMLInputElement>(null);
     const activeImagePreview = useRef<(() => void) | null>(null);
     const [prompt, setPrompt] = useState("");
+    const agentTab = useAgentStore((state) => state.agentTab);
+    const [showModelSwitch, setShowModelSwitch] = useState(false);
+    // 订阅连接登记，跟上模型切换页里的注册/切换/删除。
+    const connectionEntries = useAgentConnectionStore((state) => state.entries);
+    const connectionActiveIds = useAgentConnectionStore((state) => state.activeChannelIds);
+    const connection = useMemo(() => activeAgentConnection(config, agentTab), [config, agentTab, connectionEntries, connectionActiveIds]);
+    const modelStatus = connection
+        ? `${connection.channel.name} · ${connection.model.name}（${connection.entry.verified ? "已验证" : "未验证"}）`
+        : "未连接：请先切换 / 添加模型";
     const pending = useRef<ChatSubmission | undefined>(undefined);
     const [notice, setNotice] = useState<{ threadId?: string; text: string }>();
     const saveError = notice?.threadId === draftThread ? notice?.text : undefined;
@@ -110,11 +122,26 @@ export function AgentChat() {
 
     return (
         <>
+            <div className="shrink-0 border-b px-3 pt-2" style={{ borderColor: theme.node.stroke }}>
+                <div className="flex items-center gap-1" role="tablist" aria-label="Agent">
+                    {(["claude", "codex"] as const).map((tab) => (
+                        <Button key={tab} type="button" role="tab" aria-selected={agentTab === tab} variant={agentTab === tab ? "secondary" : "ghost"} size="sm" disabled={busy || showModelSwitch} onClick={() => switchAgentTab(tab, projectId)}>{tab === "claude" ? "Claude" : "Codex"}</Button>
+                    ))}
+                    <span className="min-w-0 flex-1" />
+                    <Button type="button" variant="ghost" size="sm" disabled={busy || showModelSwitch} onClick={() => setShowModelSwitch(true)}>切换 / 添加模型</Button>
+                </div>
+                <p className="truncate py-1.5 text-xs" style={{ color: theme.node.muted }}>{agentTab === "claude" ? "Claude" : "Codex"}：{modelStatus}</p>
+                {agentTab === "claude" ? <p className="flex items-center gap-2 pb-2 text-xs" style={{ color: theme.node.muted }}>
+                    <span className="min-w-0 flex-1 truncate">网页版无法安装 Claude Code 命令行，需要桌面版。</span>
+                    <Button type="button" variant="outline" size="xs" disabled title="一键安装需要桌面版"><Download className="size-3.5" />一键安装</Button>
+                </p> : null}
+            </div>
+            {showModelSwitch ? <AgentModelSwitch onBack={() => setShowModelSwitch(false)} /> : <>
             {!items?.length ? (
                 <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 px-5 text-center">
                     <h3 className="text-sm font-medium">描述你想在画布上完成的事情</h3>
                     <div className="flex w-full flex-col gap-1.5">
-                        {starterPrompts.map((text) => <Button key={text} type="button" variant="ghost" className="h-auto justify-center whitespace-normal rounded-xl px-3 py-2 text-center text-sm font-normal hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.muted }} disabled={threadLocked} onClick={() => setPrompt(text)}>{text}</Button>)}
+                        {quickWishes.map((text) => <Button key={text} type="button" variant="ghost" className="h-auto justify-center whitespace-normal rounded-xl px-3 py-2 text-center text-sm font-normal hover:bg-black/5 dark:hover:bg-white/10" style={{ color: theme.node.muted }} disabled={threadLocked} onClick={() => setPrompt(text)}>{text}</Button>)}
                     </div>
                 </div>
             ) : <Conversation className="min-h-0 flex-1">
@@ -139,6 +166,7 @@ export function AgentChat() {
                 </ConversationContent>
                 <ConversationScrollButton aria-label="回到最新消息" />
             </Conversation>}
+            <AgentGenerationInterfaces />
             <div className="shrink-0 px-3 pb-3">
                 {saveError || storageError ? <p role="alert" className="mb-2 text-xs" style={{ color: theme.node.muted }}>{saveError || "聊天记录暂时无法读取或保存，请检查存储后重试。"}{storageError && <Button type="button" variant="ghost" size="xs" onClick={() => void useAgentChatStore.getState().flush().catch((error) => console.error("[agent] retry chat storage", error))}>重试聊天记录</Button>}</p> : null}
                 {usageFields.some(({ value }) => value !== undefined) || outputTokensPerSecond !== undefined || thread?.contextTokens !== undefined ? (
@@ -181,6 +209,7 @@ export function AgentChat() {
                     </div>
                 </div>
             </div>
+            </>}
         </>
     );
 }

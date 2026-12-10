@@ -11,7 +11,7 @@ import type { AgentTokenUsage } from "@workbench/lib/agent/agent-chat-usage";
 
 export type AgentChatImage = { storageKey: string; name: string; width: number; height: number; bytes: number; mimeType: string };
 export type AgentChatItem = { id: string; role: "user" | "assistant" | "tool" | "error" | "notice"; text: string; images?: AgentChatImage[]; toolName?: string; status?: "running" | "done" | "failed"; usage?: AgentTokenUsage; outputTokensPerSecond?: number };
-export type AgentThread = { id: string; projectId: string; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
+export type AgentThread = { id: string; projectId: string; /** 对话所属页签：Claude / Codex，未填的旧对话按 Claude 计。 */ agent?: "claude" | "codex"; title: string; updatedAt: string; items: AgentChatItem[]; messages: ModelMessage[]; contextMessages?: ModelMessage[]; contextTokens?: number };
 type ChatStore = {
     threads: AgentThread[];
     activeThreadIds: Record<string, string>;
@@ -20,8 +20,10 @@ type ChatStore = {
     run: { projectId: string; threadId?: string; controller: AbortController; done: Promise<void> } | null;
     receiving: ReadonlyMap<string, string>;
     deletions: ReadonlyMap<string, "pending" | "error">;
-    createThread: (projectId: string) => string;
+    createThread: (projectId: string, agent?: "claude" | "codex") => string;
     selectThread: (projectId: string, threadId: string) => void;
+    /** 选中某页签最近的对话；该页签没有对话时清空当前选中。 */
+    selectAgentThread: (projectId: string, agent: "claude" | "codex") => void;
     deleteThread: (threadId: string) => Promise<void>;
     flush: (projectId?: string) => Promise<void>;
     deleteProjectThreads: (projectIds: readonly string[]) => Promise<void>;
@@ -43,7 +45,7 @@ export function holdChatDraft(threadId: string) {
 }
 
 export type ChatSubmission = {
-    projectId: string; threadId: string; selected?: string; item: AgentChatItem; message: ModelMessage;
+    projectId: string; threadId: string; /** 提交时所在的 Agent 页签，新对话据此归属。 */ agent?: "claude" | "codex"; selected?: string; item: AgentChatItem; message: ModelMessage;
     write?: { before: ChatSyncRecord | null; next: ChatSyncRecord }; previous?: AgentChatItem; base?: ChatSyncRecord | null; started?: boolean;
 };
 
@@ -61,7 +63,7 @@ export async function confirmChatSubmission(submission: ChatSubmission, signal: 
             const before = submission.base !== undefined ? submission.base : local ? storedChatSyncRecord({ key: threadId, value: local }) : null;
             const source = before?.thread as AgentThread | undefined;
             const thread: AgentThread = {
-                ...source, id: threadId, projectId, updatedAt: nextRecordUpdatedAt(source?.updatedAt),
+                ...source, id: threadId, projectId, agent: submission.agent ?? source?.agent ?? "claude", updatedAt: nextRecordUpdatedAt(source?.updatedAt),
                 title: source?.messages.length ? source.title : (item.text || item.images![0].name).slice(0, 40),
                 items: [...(source?.items ?? []), item], messages: [...(source?.messages ?? []), message],
                 contextMessages: [...(source?.contextMessages ?? source?.messages ?? []), message],
@@ -206,17 +208,28 @@ export const useAgentChatStore = create<ChatStore>((set, get) => ({
     run: null,
     receiving: new Map(),
     deletions: new Map(),
-    createThread: (projectId) => {
+    createThread: (projectId, agent = "claude") => {
         if (!get().ready || get().storageError) throw new Error("CHAT_STORAGE_UNAVAILABLE");
         if (!useCanvasStore.getState().openProject(projectId)) throw new PluginError("PLUGIN_NOT_FOUND");
         const id = nanoid();
-        const thread: AgentThread = { id, projectId, title: "新对话", updatedAt: new Date().toISOString(), items: [], messages: [] };
+        const thread: AgentThread = { id, projectId, agent, title: "新对话", updatedAt: new Date().toISOString(), items: [], messages: [] };
         set((state) => ({ threads: [thread, ...state.threads], activeThreadIds: { ...state.activeThreadIds, [projectId]: id } }));
         saveThread(thread);
         return id;
     },
     selectThread: (projectId, threadId) => {
         if (!get().deletions.has(threadId)) set((state) => ({ activeThreadIds: { ...state.activeThreadIds, [projectId]: threadId } }));
+    },
+    selectAgentThread: (projectId, agent) => {
+        const thread = get().threads
+            .filter((item) => item.projectId === projectId && (item.agent ?? "claude") === agent)
+            .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+        set((state) => {
+            const activeThreadIds = { ...state.activeThreadIds };
+            if (thread) activeThreadIds[projectId] = thread.id;
+            else delete activeThreadIds[projectId];
+            return { activeThreadIds };
+        });
     },
     deleteThread: (threadId) => {
         const state = get();

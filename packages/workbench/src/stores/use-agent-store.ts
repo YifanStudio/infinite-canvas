@@ -11,12 +11,14 @@ type AgentStore = {
     panelOpen: boolean;
     panelClosing: boolean;
     activeTab: "chat" | "history" | "mcp";
+    /** 对话页签：Claude / Codex，各自保留自己的对话记录与启用模型。 */
+    agentTab: "claude" | "codex";
     canvasContext: AgentCanvasContext | null;
     runningThreadId: string;
     controller: AbortController | null;
     liveItems: AgentChatItem[];
     compacting: boolean;
-    setAgentState: (patch: Partial<Pick<AgentStore, "width" | "activeTab" | "runningThreadId" | "controller" | "liveItems" | "compacting">>) => void;
+    setAgentState: (patch: Partial<Pick<AgentStore, "width" | "activeTab" | "agentTab" | "runningThreadId" | "controller" | "liveItems" | "compacting">>) => void;
     setCanvasContext: (context: AgentCanvasContext | null) => void;
     openPanel: () => void;
     closePanel: () => void;
@@ -29,6 +31,7 @@ export const useAgentStore = create<AgentStore>()(persist((set, get) => ({
     panelOpen: false,
     panelClosing: false,
     activeTab: "chat",
+    agentTab: "claude",
     canvasContext: null,
     runningThreadId: "",
     controller: null,
