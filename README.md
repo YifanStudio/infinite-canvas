@@ -2,7 +2,7 @@
   <img src="packages/workbench/public/logo.svg" width="96" alt="infinite-canvas logo">
 </p>
 
-<h1 align="center">wuxian</h1>
+<h1 align="center">Everboard</h1>
 
 <p align="center">
   <a href="https://linux.do/"><img src="https://img.shields.io/badge/Linux.do-Community-2b6de8?style=flat-square" alt="Linux.do"></a>
@@ -18,9 +18,9 @@
   <a href="apps/docs/content/docs/overview/quick-start.mdx">快速开始</a> · <a href="apps/docs/content/docs/overview/features.mdx">功能介绍</a> · <a href="apps/docs/content/docs/overview/render.mdx">Render 部署</a> · <a href="apps/docs/content/docs/overview/docker.mdx">Docker 部署</a> · <a href="apps/docs/content/docs/canvas/canvas-node-manual.mdx">画布节点操作手册</a> · <a href="apps/docs/content/docs/canvas/canvas-shortcuts.mdx">画布快捷键</a> · <a href="SECURITY.md">漏洞提交</a> · <a href="apps/docs/content/docs/progress/todo.mdx">待办事项</a> · <a href="apps/cli/README.md">CLI 本地版</a> · <a href="agent-plugins/infinite-canvas">Codex / ZCode 插件</a>
 </p>
 
-wuxian 是一款面向图片创作的开源工作台。它把画布编排、AI 图片生成、参考图编辑、对话助手、提示词库和素材沉淀放在同一个界面里，适合用来探索视觉方案并连续迭代图片结果。
+Everboard 是一款面向图片创作的开源工作台。它把画布编排、AI 图片生成、参考图编辑、对话助手、提示词库和素材沉淀放在同一个界面里，适合用来探索视觉方案并连续迭代图片结果。
 
-> 本仓库是 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) v1.0.0（commit `1bdfe924`）的 fork，品牌为 wuxian。原作者版权与 MIT 许可声明见 [LICENSE](LICENSE)。
+> 本仓库是 [basketikun/infinite-canvas](https://github.com/basketikun/infinite-canvas) v1.0.0（commit `1bdfe924`）的 fork，品牌为 Everboard。原作者版权与 MIT 许可声明见 [LICENSE](LICENSE)。
 
 > [!CAUTION]
 > 项目目前处于开发阶段，不保证历史数据兼容。各种本地存储格式都可能直接调整，欢迎关注后续更新。
@@ -119,7 +119,7 @@ wuxian 是一款面向图片创作的开源工作台。它把画布编排、AI �
 
 ## 核心功能
 
-- wuxian：多画布项目、节点拖拽缩放、连线、小地图、撤销重做、导入导出。
+- Everboard：多画布项目、节点拖拽缩放、连线、小地图、撤销重做、导入导出。
 - AI 创作：使用你配置的模型渠道，支持文生图、图生图、参考图编辑、文本问答、音频和视频生成。
 - 画布助手：围绕选中节点和上游节点对话、生图，并把结果插回画布。
 - MCP 画布工具：CLI 本地版向 Codex、Claude Code 等外部 Agent 开放画布操作；右侧聊天使用渠道文本模型直接调用同一套工具。

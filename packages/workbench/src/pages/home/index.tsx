@@ -119,7 +119,7 @@ export default function HomePage() {
     return <main className="h-full overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)] text-foreground" onScroll={loadMorePrompts}>
         <div className="mx-auto w-full max-w-6xl px-6 pb-16 pt-12 sm:pt-16">
             <header className="text-center">
-                <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">无限画布</h1>
+                <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">Everboard</h1>
                 <p className="mt-3 text-base text-muted-foreground">一个人 + AI，就是一支内容团队。</p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                     <Button type="button" onClick={() => navigate("/canvas")}>进入画布</Button>

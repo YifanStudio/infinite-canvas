@@ -2,7 +2,7 @@
   "name": "@infinite-canvas/desktop",
   "version": "0.6.0",
   "private": true,
-  "productName": "无限画布",
+  "productName": "Everboard",
   "type": "module",
   "main": "main.mjs",
   "scripts": {

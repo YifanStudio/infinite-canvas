@@ -20,7 +20,7 @@ app.on("will-quit", (event) => {
 
 function openWorkbench(origin) {
     window = new BrowserWindow({
-        title: "无限画布", width: 1280, height: 840, show: false,
+        title: "Everboard", width: 1280, height: 840, show: false,
         webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     const contents = window.webContents;
@@ -75,7 +75,7 @@ void app.whenReady().then(() => {
             }[message.code];
         } else if (!window && message.type === "ready" && /^http:\/\/127\.0\.0\.1:\d+$/.test(message.url)) {
             void openWorkbench(message.url).catch(() => {
-                if (!stopping) { dialog.showErrorBox("无法打开无限画布", "工作台页面未能加载，请重新启动。"); app.quit(); }
+                if (!stopping) { dialog.showErrorBox("无法打开Everboard", "工作台页面未能加载，请重新启动。"); app.quit(); }
             });
         }
     });
@@ -90,6 +90,6 @@ void app.whenReady().then(() => {
         if (!host?.pid) hostExited();
     });
 }).catch(() => {
-    dialog.showErrorBox("无法启动无限画布", "请检查启动参数和应用文件后重试。");
+    dialog.showErrorBox("无法启动Everboard", "请检查启动参数和应用文件后重试。");
     app.quit();
 });
