@@ -3,7 +3,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
-import { Check, ChevronRight, Download, Eye, FileText, Image as ImageIcon, LayoutGrid, ListChecks, Music2, Rows3, Square, Type, Video } from "lucide-react";
+import { Check, ChevronRight, Download, Eye, FileText, Image as ImageIcon, LayoutGrid, ListChecks, Music2, Rows3, Settings2, Square, Type, Video } from "lucide-react";
 import type { PluginCanvasSideTab, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { nodePreviewImage } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
@@ -22,9 +22,10 @@ const NODE_TYPE_ICON: Record<string, typeof Square> = {
     [CanvasNodeType.Audio]: Music2,
     [CanvasNodeType.Text]: Type,
     [CanvasNodeType.Group]: Square,
+    [CanvasNodeType.Config]: Settings2,
 };
 const STATUS_COLOR: Record<string, string> = { success: "#22c55e", loading: "#f59e0b", error: "#ef4444", idle: "transparent" };
-const nodeFilters = [["all", "全部"], [CanvasNodeType.Image, "图片"], [CanvasNodeType.Video, "视频"], [CanvasNodeType.Text, "文本"], [CanvasNodeType.Audio, "音频"], [CanvasNodeType.Group, "分组"]] as const;
+const nodeFilters = [["all", "全部"], [CanvasNodeType.Image, "图片"], [CanvasNodeType.Video, "视频"], [CanvasNodeType.Text, "文本"], [CanvasNodeType.Audio, "音频"], [CanvasNodeType.Group, "分组"], [CanvasNodeType.Config, "配置"]] as const;
 
 function nodePreviewText(node: ReadonlyCanvasNode) {
     if (node.type === CanvasNodeType.Text) return node.metadata?.content || node.metadata?.prompt || "";
