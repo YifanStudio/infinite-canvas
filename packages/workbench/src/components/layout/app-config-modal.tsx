@@ -37,10 +37,10 @@ const allTabs: SettingsTab[] = [
     { id: "builtin:local-storage", title: "本地存储", icon: <HardDrive className="size-[18px]" />, Content: ConfigLocalStorage },
 ].filter((tab) => !tab.hidden);
 
-function AppConfigPanel() {
+// 设置面板：弹窗与配置整页共用。弹窗只在打开时挂载，整页常驻；active 固定为 true 时面板保持激活。
+export function AppConfigPanel({ active = true, rootClassName }: { active?: boolean; rootClassName?: string }) {
     const configInputRef = useRef<HTMLInputElement>(null);
     const [view, setView] = useState<{ tabId: string; scope: PluginScope } | null>(null);
-    const open = useConfigStore((state) => state.isConfigOpen);
     const selection = useConfigStore((state) => state.configSelection);
     const config = useConfigStore((state) => state.config);
     const configModel = useConfigStore((state) => state.configModel);
@@ -50,7 +50,7 @@ function AppConfigPanel() {
     const current = appTabs.find((tab) => tab.id === selection.tab) ?? appTabs[0];
     const activeId = current.id;
     useLayoutEffect(() => {
-        if (!open) return;
+        if (!active) return;
         if (useConfigStore.getState().configSelection.tab !== activeId) useConfigStore.setState({ configSelection: { tab: activeId } });
         const scope = new PluginScope();
         setView({ tabId: activeId, scope });
@@ -58,7 +58,7 @@ function AppConfigPanel() {
             scope.cancel();
             void scope.close().catch((error) => console.error("[settings] view cleanup failed", error));
         };
-    }, [open, activeId]);
+    }, [active, activeId]);
     const scripts = useCallScriptStore((state) => state.scripts);
     const removedBuiltinIds = useCallScriptStore((state) => state.removedBuiltinIds);
     const pluginScripts = useCallScriptStore((state) => state.pluginScripts);
@@ -95,7 +95,7 @@ function AppConfigPanel() {
     const ready = view?.tabId === activeId && !view.scope.signal.aborted ? view : undefined;
     const content = ready ? <current.Content signal={ready.scope.signal} /> : null;
 
-    return <Tabs.Root orientation="vertical" className="flex h-[min(740px,calc(100dvh_-_128px))] min-h-0" value={activeId} onValueChange={(tab) => useConfigStore.setState({ configSelection: { tab } })}>
+    return <Tabs.Root orientation="vertical" className={`${styles.settings} ${styles.channels} flex min-h-0 ${rootClassName ?? "h-[min(740px,calc(100dvh_-_128px))]"}`} value={activeId} onValueChange={(tab) => useConfigStore.setState({ configSelection: { tab } })}>
         <div className="flex w-16 min-h-0 shrink-0 flex-col border-r border-(--channel-line) px-2 py-4 sm:w-42 sm:px-3 sm:py-5 lg:w-44">
             <Tabs.List aria-label="设置页签" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
                 {appTabs.map((tab) => <Tabs.Trigger key={tab.id} value={tab.id} title={tab.title} className={styles.settingsTab}>
