@@ -26,6 +26,8 @@ import { CanvasNode } from "@workbench/components/canvas/canvas-node";
 import { CanvasToolbar } from "@workbench/components/canvas/canvas-toolbar";
 import { AssetPickerModal } from "@workbench/components/canvas/asset-picker-modal";
 import { LinkImportDialog } from "@workbench/components/canvas/canvas-link-import-dialog";
+import { CanvasGenerationRecords } from "@workbench/components/canvas/canvas-generation-records";
+import { GenerationWorkspaceSheet } from "@workbench/components/generation-history";
 import { CanvasSidePanel } from "@workbench/components/canvas/canvas-side-panel";
 import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-preview";
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
@@ -54,6 +56,8 @@ import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-ca
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
 import { useCanvasProjectMenu } from "@workbench/pages/canvas/hooks/use-canvas-project-menu";
 import { registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
+import { createCanvasNode } from "@workbench/lib/canvas/canvas-node-factory";
+import type { CreateKind } from "@workbench/services/create/logs";
 import { registerCanvasAssetInsert } from "@workbench/lib/canvas/asset-insert";
 import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
 import { registerCanvasNodeMenus } from "@workbench/lib/canvas/node-menus";
@@ -198,6 +202,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
     const [assetPickerOpen, setAssetPickerOpen] = useState(false);
     const [linkImportOpen, setLinkImportOpen] = useState(false);
+    const [recordsOpen, setRecordsOpen] = useState(false);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
@@ -1079,6 +1084,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes, "链接导入");
     }, [commandOptions, getCanvasCenter, session]);
 
+    // 生成记录“用这个提示词”：在画布中心新建一个对应模式的生成配置节点并填入提示词。
+    const handleUseRecordPrompt = useCallback((prompt: string, kind: CreateKind) => {
+        setRecordsOpen(false);
+        const node = createCanvasNode(CanvasNodeType.Config, getCanvasCenter!(), { generationMode: kind, composerContent: prompt, prompt });
+        void commitCanvas([{ type: "add_node", node }], [node.id]);
+    }, [commitCanvas, getCanvasCenter]);
+
     // Memoize every callback and render function passed to CanvasNode.
     // CanvasNode uses React.memo, but new prop references would invalidate it on every render and rerender every node
     // during click, hover, or viewport changes, which is especially expensive for Markdown. These useCallback values
@@ -1223,7 +1235,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {fullscreenNode && renderPluginPanel(fullscreenNode)}
                 <PluginPanels />
-                {view ? <CanvasToolbar session={session} view={view} onOpenLinkImport={() => setLinkImportOpen(true)} /> : null}
+                {view ? <CanvasToolbar session={session} view={view} onOpenLinkImport={() => setLinkImportOpen(true)} onOpenGenerationRecords={() => setRecordsOpen(true)} /> : null}
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
 
@@ -1267,6 +1279,9 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />
                 <LinkImportDialog open={linkImportOpen} onClose={() => setLinkImportOpen(false)} onImport={handleLinkImport} />
+                <GenerationWorkspaceSheet title="生成记录" open={recordsOpen} onOpenChange={setRecordsOpen} height="min(736px, 100dvh)">
+                    <CanvasGenerationRecords open={recordsOpen} onUsePrompt={handleUseRecordPrompt} />
+                </GenerationWorkspaceSheet>
             </section>
         </main>
     );

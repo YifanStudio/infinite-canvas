@@ -13,6 +13,8 @@ import { defaultConfig, resolveModelForCapability, useConfigStore, useEffectiveC
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { CanvasImageSettingsPopover } from "../canvas-image-settings-popover";
+import { CanvasFrameSlots } from "../canvas-frame-slots";
+import { normalizeVideoModeValue } from "@workbench/components/video-settings-panel";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "../canvas-audio-settings-popover";
 import { CanvasVideoSettingsPopover } from "../canvas-video-settings-popover";
 import { CanvasTextSettingsPopover } from "../canvas-text-settings-popover";
@@ -20,7 +22,7 @@ import { CanvasPromptChipInput } from "../canvas-prompt-chip-input";
 import { CanvasNodeReferenceBar } from "../canvas-node-reference-bar";
 import { CanvasDialog } from "../canvas-dialog";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
-import { buildNodeGenerationInputs, type NodeGenerationInput } from "../canvas-node-generation";
+import { buildNodeGenerationInputs, listNodeImageInputs, type NodeGenerationInput } from "../canvas-node-generation";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
 import { hostActions } from "@workbench/lib/canvas/host-actions";
@@ -104,6 +106,10 @@ export function ConfigContent({ ctx }: CanvasNodeContentProps) {
                     <Settings2 className="size-3.5" />组装提示词
                 </button>
             </div>
+
+            {mode === "video" && normalizeVideoModeValue(config.videoMode) === "frames" ? (
+                <CanvasFrameSlots images={listNodeImageInputs(node.id, nodes, ctx.getConnections())} firstFrameNodeId={node.metadata?.firstFrameNodeId} lastFrameNodeId={node.metadata?.lastFrameNodeId} onChange={(patch) => onConfigChange(node.id, patch)} theme={theme} />
+            ) : null}
 
             <div className="mb-2 grid min-w-0 grid-cols-[minmax(0,1fr)_148px] items-center gap-2" onMouseDown={(event) => event.stopPropagation()}>
                 <ModelPicker className="h-10" config={config} value={config.model} onChange={(model) => onConfigChange(node.id, { model })} capability={mode} onMissingConfig={() => openConfigDialog(true)} fullWidth />

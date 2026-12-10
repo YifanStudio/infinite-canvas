@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
-import { Hand, Link2, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
+import { Hand, History, Link2, LocateFixed, MousePointer2, Palette, Puzzle, Redo2, Trash2, Undo2, Upload } from "lucide-react";
 import type { PluginMenu, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasDeleteNodes, canvasFocusNode, canvasRedo, canvasUndo, commands, menus, panels } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
@@ -14,7 +14,7 @@ import { getPluginContributions } from "@workbench/lib/plugins/runtime";
 
 export type CanvasToolbarPanel = "appearance" | "extensions" | null;
 
-export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, reportError: (text: string) => void, onOpenLinkImport: () => void) {
+export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, reportError: (text: string) => void, onOpenLinkImport: () => void, onOpenGenerationRecords: () => void) {
     const signal = AbortSignal.any([session.signal, view.scope.signal]);
     signal.throwIfAborted();
     if (view.scope.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
@@ -51,6 +51,7 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
                 } },
                 { id: "builtin:upload", type: "action", title: "上传资产", icon: <Upload />, run: () => hostActions.canvasOpenMediaPicker({ position: view.getCenter() }).catch((error) => failed(error, "暂时无法选择媒体文件，请重试。")) },
                 { id: "builtin:import-link", type: "action", title: "导入链接", icon: <Link2 />, run: () => onOpenLinkImport() },
+                { id: "builtin:generation-records", type: "action", title: "生成记录", icon: <History />, run: () => onOpenGenerationRecords() },
                 { id: "builtin:create:separator", type: "separator" },
                 { id: "builtin:extensions", type: "action", title: "扩展节点与工具", icon: <Puzzle />, hidden: !hasExtensions, active: panel === "extensions", run: () => setPanel(getPanel() === "extensions" ? null : "extensions") },
             ];
@@ -74,10 +75,11 @@ export function registerCanvasToolbar(session: CanvasSession, view: CanvasViewCo
     return release;
 }
 
-export function useCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, onOpenLinkImport: () => void) {
+export function useCanvasToolbar(session: CanvasSession, view: CanvasViewController, getPanel: () => CanvasToolbarPanel, setPanel: (panel: CanvasToolbarPanel) => void, onOpenLinkImport: () => void, onOpenGenerationRecords: () => void) {
     const current = useRef({ getPanel, setPanel });
     const openLinkImportRef = useRef(onOpenLinkImport);
+    const openGenerationRecordsRef = useRef(onOpenGenerationRecords);
     useSyncExternalStore(view.subscribe, view.getSnapshot);
-    useLayoutEffect(() => { current.current = { getPanel, setPanel }; openLinkImportRef.current = onOpenLinkImport; });
-    useLayoutEffect(() => registerCanvasToolbar(session, view, () => current.current.getPanel(), (panel) => current.current.setPanel(panel), (text) => { toast.error(text, workbenchMessageOptions.error); }, () => openLinkImportRef.current()), [session, view]);
+    useLayoutEffect(() => { current.current = { getPanel, setPanel }; openLinkImportRef.current = onOpenLinkImport; openGenerationRecordsRef.current = onOpenGenerationRecords; });
+    useLayoutEffect(() => registerCanvasToolbar(session, view, () => current.current.getPanel(), (panel) => current.current.setPanel(panel), (text) => { toast.error(text, workbenchMessageOptions.error); }, () => openLinkImportRef.current(), () => openGenerationRecordsRef.current()), [session, view]);
 }

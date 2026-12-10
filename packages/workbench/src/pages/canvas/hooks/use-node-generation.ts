@@ -30,7 +30,7 @@ import { getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
 import { buildGenerationConfig, generationReferences, getGenerationCount, hasResumableVideoTask, isGenerationCanceled, resetWebVideoSubmission, resolveMetadataReferences, sourceNodeReferenceImages } from "@workbench/lib/canvas/canvas-generation-helpers";
-import { buildNodeGenerationContext, buildNodeResponseMessages } from "@workbench/components/canvas/canvas-node-generation";
+import { buildNodeGenerationContext, buildNodeResponseMessages, resolveVideoFrameImages } from "@workbench/components/canvas/canvas-node-generation";
 import type { CanvasNodeGenerationMode } from "@workbench/components/canvas/canvas-node-prompt-panel";
 import type { ReferenceVideo, ReferenceAudio } from "@workbench/types/media";
 import { resolveNodeRetryTarget, setTextNodeContent, startNodeGenerationRequest, stopNodeGenerationRequests, type CanvasGenerationRequest } from "@workbench/lib/canvas/node-generation-state";
@@ -521,13 +521,17 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 }
 
                 if (mode === "video") {
+                    // 指定了首尾帧时只提交这两张图（第一帧在前、最后一帧在后），并强制用首尾帧模式。
+                    const frameImages = resolveVideoFrameImages(generationContext.referenceImages, sourceNode.metadata);
+                    const videoImages = frameImages ?? generationContext.referenceImages;
+                    const videoConfig = frameImages ? { ...generationConfig, videoMode: "frames" } : generationConfig;
                     const metadata = {
-                        webVideoSubmissionId, webVideoTask: undefined, model: generationConfig.model, size: generationConfig.size,
-                        seconds: generationConfig.videoSeconds, vquality: generationConfig.vquality, generateAudio: generationConfig.videoGenerateAudio,
-                        watermark: generationConfig.videoWatermark, videoMode: generationConfig.videoMode, references: generationReferences(generationContext),
+                        webVideoSubmissionId, webVideoTask: undefined, model: videoConfig.model, size: videoConfig.size,
+                        seconds: videoConfig.videoSeconds, vquality: videoConfig.vquality, generateAudio: videoConfig.videoGenerateAudio,
+                        watermark: videoConfig.videoWatermark, videoMode: videoConfig.videoMode, references: generationReferences({ ...generationContext, referenceImages: videoImages }),
                     };
                     begin(metadata);
-                    await completeVideoNodeTask(rootId, webVideoSubmissionId, generationConfig, effectivePrompt, generationContext.referenceImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios);
+                    await completeVideoNodeTask(rootId, webVideoSubmissionId, videoConfig, effectivePrompt, videoImages, controller.signal, () => { resultAccepted = true; }, metadata, generationContext.referenceVideos, generationContext.referenceAudios);
                     return;
                 }
                 if (mode === "audio") {

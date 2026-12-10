@@ -64,6 +64,8 @@ export const nodeMetadataSchema = z.object({
     generateAudio: z.string().optional(),
     watermark: z.string().optional(),
     videoMode: z.string().optional(),
+    firstFrameNodeId: z.string().optional(),
+    lastFrameNodeId: z.string().optional(),
     audioVoice: z.string().optional(),
     audioFormat: z.string().optional(),
     audioSpeed: z.string().optional(),

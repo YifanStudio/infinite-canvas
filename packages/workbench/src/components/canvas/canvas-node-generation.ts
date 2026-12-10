@@ -118,6 +118,30 @@ function buildComposerGenerationContext(inputs: NodeGenerationInput[], tokens: R
     };
 }
 
+export type NodeImageInput = { nodeId: string; title: string; image: ReferenceImage };
+
+/** 连接到该节点的图片参考（去重），供首尾帧选择使用。 */
+export function listNodeImageInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], binding?: ScopeBinding): NodeImageInput[] {
+    const seen = new Map<string, NodeImageInput>();
+    for (const input of flattenGenerationInputs(buildNodeGenerationInputs(nodeId, nodes, connections, "render", binding))) {
+        if (input.type === "image" && input.image && !seen.has(input.nodeId)) seen.set(input.nodeId, { nodeId: input.nodeId, title: input.title, image: input.image });
+    }
+    return [...seen.values()];
+}
+
+/**
+ * 按节点上指定的首尾帧重排视频参考图：第一帧在前、最后一帧在后。
+ * 未指定任何一帧时返回 null（沿用连接顺序）；指定的帧已断开连接时忽略。
+ */
+export function resolveVideoFrameImages(referenceImages: ReferenceImage[], metadata?: { firstFrameNodeId?: string; lastFrameNodeId?: string }): ReferenceImage[] | null {
+    const firstId = metadata?.firstFrameNodeId;
+    const lastId = metadata?.lastFrameNodeId;
+    if (!firstId && !lastId) return null;
+    const byId = new Map(referenceImages.map((image) => [image.id, image]));
+    const frames = [firstId ? byId.get(firstId) : undefined, lastId ? byId.get(lastId) : undefined].filter((image): image is ReferenceImage => Boolean(image));
+    return frames.length ? frames : null;
+}
+
 export function buildNodeGenerationInputs(nodeId: string, nodes: readonly ReadonlyCanvasNode[], connections: readonly ReadonlyCanvasConnection[], mode: "render" | "execute" = "render", binding?: ScopeBinding): NodeGenerationInput[] {
     return getGenerationResourceNodes(nodeId, nodes, connections, mode, binding).flatMap((node): NodeGenerationInput[] => {
         if (node.type === CanvasNodeType.Group) {

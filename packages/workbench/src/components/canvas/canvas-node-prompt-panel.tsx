@@ -24,6 +24,9 @@ import { canvasApply, nodeGenerate, nodeStop } from "@infinite-canvas/plugin-sdk
 import { hostActions } from "@workbench/lib/canvas/host-actions";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { buildNodeMentionReferences } from "@workbench/lib/canvas/canvas-resource-references";
+import { CanvasFrameSlots } from "./canvas-frame-slots";
+import { listNodeImageInputs } from "./canvas-node-generation";
+import { normalizeVideoModeValue } from "@workbench/components/video-settings-panel";
 import { applyNodeConfigPatch } from "@workbench/lib/canvas/canvas-node-factory";
 import { isNodeGenerationStopped } from "@workbench/lib/canvas/confirm-node-stop";
 import { CanvasNodeReferenceBar } from "./canvas-node-reference-bar";
@@ -111,6 +114,12 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                 style={{ background: "transparent", color: theme.node.text }}
                 placeholder={promptPlaceholder}
             />
+
+            {mode === "video" && normalizeVideoModeValue(config.videoMode) === "frames" ? (
+                <div className="mt-2">
+                    <CanvasFrameSlots images={listNodeImageInputs(node.id, nodes, ctx.getConnections())} firstFrameNodeId={node.metadata?.firstFrameNodeId} lastFrameNodeId={node.metadata?.lastFrameNodeId} onChange={(patch) => onConfigChange(node.id, patch)} theme={theme} />
+                </div>
+            ) : null}
 
             <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
