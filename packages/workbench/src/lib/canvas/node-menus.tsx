@@ -1,13 +1,27 @@
-import { Download, Group, Plus, Trash2, Ungroup } from "lucide-react";
+import { Download, Group, MessageSquare, Plus, Trash2, Ungroup } from "lucide-react";
 import { toast } from "sonner";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, menus, nodeDuplicate } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { useAgentStore } from "@workbench/stores/use-agent-store";
+import { useAgentDraftStore } from "@workbench/stores/use-agent-draft-store";
 import { hostActions } from "./host-actions";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { CanvasSession } from "./canvas-session";
+
+/** 组内节点写给 Agent 的引用文本：标题 + 类型 + 节点 ID，Agent 用 canvas_get_nodes 按 ID 读详情。 */
+const chatNodeTypeNames: Record<string, string> = { image: "图片节点", text: "文本节点", video: "视频节点", audio: "音频节点", config: "生成配置节点" };
+
+function describeGroupNodesForChat(nodes: readonly CanvasNodeData[]) {
+    const lines = nodes.map((node) => {
+        const typeName = chatNodeTypeNames[node.type] ?? node.title ?? "节点";
+        const preview = node.type === CanvasNodeType.Text ? (node.metadata?.content ?? "").trim().replace(/\s+/g, " ").slice(0, 24) : "";
+        return `- ${typeName}${preview ? `「${preview}」` : ""}（ID：${node.id}）`;
+    });
+    return `请结合画布上的以下 ${nodes.length} 个节点讨论：\n${lines.join("\n")}`;
+}
 
 export function registerCanvasNodeMenus(session: CanvasSession) {
     return builtinPlugin.extensions.contribute(menus, {
@@ -43,8 +57,19 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                 if (target.location === "canvas.selectionToolbar") {
                     const snapshotNodes = canvas.getSnapshot().nodes;
                     const selectedGroupIds = new Set(snapshotNodes.filter((node) => selected.has(node.id) && node.type === CanvasNodeType.Group).map((node) => node.id));
-                    const groupMemberIds = snapshotNodes.filter((node) => node.type !== CanvasNodeType.Group && node.metadata?.groupId != null && selectedGroupIds.has(node.metadata.groupId)).map((node) => node.id);
+                    const groupMembers = snapshotNodes.filter((node) => node.type !== CanvasNodeType.Group && node.metadata?.groupId != null && selectedGroupIds.has(node.metadata.groupId));
+                    const groupMemberIds = groupMembers.map((node) => node.id);
                     if (groupMemberIds.length) {
+                        actions.push({
+                            id: "builtin:add-group-to-chat", type: "action", icon: <MessageSquare className="size-4" />, title: `加入对话（${groupMemberIds.length}）`, tooltip: "把组内节点发给 Agent，结合这些节点继续对话",
+                            run: () => {
+                                useAgentDraftStore.getState().addNodeReference(canvas.projectId, describeGroupNodesForChat(groupMembers));
+                                const agent = useAgentStore.getState();
+                                agent.setAgentState({ activeTab: "chat" });
+                                agent.openPanel();
+                                toast.success(`已把 ${groupMemberIds.length} 个节点加入对话`, workbenchMessageOptions.success);
+                            },
+                        });
                         actions.push({
                             id: "builtin:download-group", type: "action", icon: <Download className="size-4" />, title: "批量单独下载", tooltip: "将组内每个元素单独下载为一个文件",
                             run: async () => {

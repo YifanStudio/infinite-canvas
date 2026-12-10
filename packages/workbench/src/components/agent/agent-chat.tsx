@@ -17,6 +17,7 @@ import { useThemeStore } from "@workbench/stores/use-theme-store";
 import { findGroupModel, useConfigStore } from "@workbench/stores/use-config-store";
 import { useAgentStore } from "@workbench/stores/use-agent-store";
 import { holdChatDraft, useAgentChatStore, type ChatSubmission } from "@workbench/stores/use-agent-chat-store";
+import { useAgentDraftStore } from "@workbench/stores/use-agent-draft-store";
 import { createChatSubmission, sendAgentMessage } from "@workbench/services/api/agent-chat";
 import { activeAgentConnection, switchAgentTab, useAgentConnectionStore } from "@workbench/stores/use-agent-connection-store";
 import { AgentChatSettings } from "./agent-chat-settings";
@@ -90,6 +91,14 @@ export function AgentChat() {
         setNotice((current) => current?.threadId === draftThread ? current : undefined);
         setPrompt("");
     }, [projectId, draftThread]);
+
+    // 组顶栏“加入对话”从画布外写入的节点引用：拼进输入框草稿，消费一次，Agent 按 ID 用 canvas_get_nodes 读详情。
+    const pendingNodeReference = useAgentDraftStore((state) => state.pendingNodeReference);
+    useLayoutEffect(() => {
+        if (!pendingNodeReference || pendingNodeReference.projectId !== projectId) return;
+        setPrompt((value) => value ? `${value}\n${pendingNodeReference.text}` : pendingNodeReference.text);
+        useAgentDraftStore.getState().consumeNodeReference(pendingNodeReference.nonce);
+    }, [pendingNodeReference, projectId]);
 
     const send = () => {
         const history = useAgentChatStore.getState();
