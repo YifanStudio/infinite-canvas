@@ -10,6 +10,7 @@
 + [新增] 生成配置节点：画布可新建配置节点，集中管理生图/文本/视频/音频四种模式的提示词、参考计数、模型与参数，开始生成后在右侧生成结果节点并连线；逐节点提示词面板与偏好默认值保留共存。
 + [调整] 移除 README 与文档中原作者的联系方式（邮箱、QQ、赞助与社群入口），保留 MIT 版权声明与 fork 来源说明。
 + [调整] README 与应用品牌改为 Everboard，克隆与徽标链接指向本 fork（YifanStudio/infinite-canvas），移除原作者的 Trendshift 徽标。
++ [调整] 右上角 GitHub 图标链接改为本 fork（YifanStudio/infinite-canvas），不再指向原作者仓库。
 
 ## v1.0.0 - 2026-11-24
 
