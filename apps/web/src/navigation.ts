@@ -1,4 +1,4 @@
-import { FileText, Home, Image, Images, Maximize2, Send, Settings, Video } from "lucide-react";
+import { FileText, Home, Images, Maximize2, Send, Settings } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -11,18 +11,6 @@ export const navigationTools = [
         slug: "canvas",
         label: "我的画布",
         icon: Maximize2,
-    },
-    {
-        slug: "image",
-        label: "生图工作台",
-        icon: Image,
-        to: "/create?type=image",
-    },
-    {
-        slug: "video",
-        label: "视频创作台",
-        icon: Video,
-        to: "/create?type=video",
     },
     {
         slug: "prompts",
