@@ -49,6 +49,8 @@ export interface StorageAdapter {
     readonly images: StorageCollection;
     readonly previews: StorageCollection;
     readonly media: StorageCollection;
+    /** 画布自动备份的压缩包（zip），只含画布数据，不含渠道凭据。 */
+    readonly backups: StorageCollection;
     readonly imageRecords: StorageCollection;
     readonly videoRecords: StorageCollection;
     readonly audioRecords: StorageCollection;

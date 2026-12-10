@@ -113,7 +113,7 @@ export function createBrowserStorage(): StorageAdapter {
             },
         },
         preferences,
-        images, previews: app("previews"), media,
+        images, previews: app("previews"), media, backups: app("backups"),
         imageRecords: app("imageRecords"), videoRecords: app("videoRecords"), audioRecords: app("audioRecords"),
         agentRecords: app("agentRecords") as StorageCollection,
         chats: createBrowserChats(chats, projects),

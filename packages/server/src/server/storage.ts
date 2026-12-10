@@ -30,7 +30,7 @@ async function sendAsset(res: Response, asset: { handle: FileHandle; mime: strin
 }
 
 function assetCollection(collection: string) {
-    if (!["images", "previews", "media"].includes(collection) && !collection.startsWith("plugin-files:")) throw new StorageError("STORAGE_INVALID");
+    if (!["images", "previews", "media", "backups"].includes(collection) && !collection.startsWith("plugin-files:")) throw new StorageError("STORAGE_INVALID");
     return collection;
 }
 

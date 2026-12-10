@@ -83,7 +83,7 @@ export function createMemoryStorage(files: Partial<Pick<StorageAdapter, "images"
     return {
         kind: "browser",
         state,
-        images, previews, media,
+        images, previews, media, backups: createMemoryCollection(),
         imageRecords: createMemoryCollection(), videoRecords: createMemoryCollection(), audioRecords: createMemoryCollection(), agentRecords: createMemoryCollection(),
         async editAssetLibrary(edits) { stateValues.set(assetLibraryKey, JSON.stringify(applyAssetEdits(library(), edits))); },
         pluginVideoTasks: {

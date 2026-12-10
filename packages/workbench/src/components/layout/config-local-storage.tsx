@@ -1,13 +1,16 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { CircleAlert, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
+import { CircleAlert, Download, FolderOpen, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { StorageUsage } from "@infinite-canvas/shared/storage-inspection";
 import { storageInspection } from "@workbench/services/storage-inspection/runtime";
+import { downloadCanvasBackup, readCanvasBackupState, runCanvasBackup, setCanvasBackupEnabled, type CanvasBackupState } from "@workbench/services/canvas-backup";
 import { formatStorageBytes } from "@workbench/lib/local-storage-utils";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
+import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
+import { SettingsNetworkSwitch } from "./settings-network-controls";
 import "./config-network.css";
 import "./config-local-storage.css";
 
@@ -19,7 +22,18 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
     const [usage, setUsage] = useState<StorageUsage | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [backup, setBackup] = useState<CanvasBackupState | null>(null);
+    const [backupBusy, setBackupBusy] = useState(false);
     const reading = useRef<AbortSignal | null>(null);
+
+    const refreshBackup = useCallback(async () => {
+        try {
+            const state = await readCanvasBackupState();
+            if (!signal.aborted) setBackup(state);
+        } catch (reason) {
+            console.error("读取画布备份状态失败", reason);
+        }
+    }, [signal]);
 
     const refresh = useCallback(async () => {
         if (signal.aborted || reading.current === signal) return;
@@ -49,9 +63,46 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
         await refresh();
     }
 
+    async function toggleBackup(checked: boolean) {
+        try {
+            setBackup(await setCanvasBackupEnabled(checked));
+        } catch (reason) {
+            console.error("切换自动备份失败", reason);
+            toast.error("切换自动备份失败，请稍后重试。", workbenchMessageOptions.error);
+        }
+    }
+
+    async function backupNow() {
+        const { hydrated, projects } = useCanvasStore.getState();
+        if (!hydrated) { toast.info("画布尚未加载完成，请稍后再试。", workbenchMessageOptions.info); return; }
+        if (projects.length === 0) { toast.info("没有可备份的画布。", workbenchMessageOptions.info); return; }
+        setBackupBusy(true);
+        try {
+            const result = await runCanvasBackup();
+            if (!result) { toast.info("正在备份中，请稍后再试。", workbenchMessageOptions.info); return; }
+            toast.success(`已备份全部画布（${formatStorageBytes(result.size)}），保留最近 3 份。`, workbenchMessageOptions.success);
+        } catch (reason) {
+            console.error("立即备份画布失败", reason);
+            toast.error("备份失败，请稍后重试。", workbenchMessageOptions.error);
+        } finally {
+            setBackupBusy(false);
+            await refreshBackup();
+        }
+    }
+
+    async function downloadBackup(key: string) {
+        try {
+            await downloadCanvasBackup(key);
+        } catch (reason) {
+            console.error("下载备份失败", reason);
+            toast.error("下载备份失败，请稍后重试。", workbenchMessageOptions.error);
+        }
+    }
+
     useEffect(() => {
         void refresh();
-    }, [refresh]);
+        void refreshBackup();
+    }, [refresh, refreshBackup]);
 
     const contentBytes = usage?.contentBytes ?? 0;
     const assetBytes = usage ? usage.categories.filter((category) => assetCategories.has(category.id)).reduce((total, category) => total + category.bytes, 0) : 0;
@@ -121,8 +172,42 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
                     </div>
                 </section>
             ) : null}
+            <section className="rounded-xl border border-(--storage-line) p-5 sm:p-6" aria-label="画布备份">
+                <div className="flex items-center justify-between gap-4">
+                    <h3 className="m-0 text-sm font-semibold">画布备份</h3>
+                    <Button type="button" variant="ghost" disabled={backupBusy} aria-busy={backupBusy} onClick={() => void backupNow()}>
+                        {backupBusy ? <LoaderCircle aria-hidden className="size-3.5 animate-spin" /> : null}立即备份
+                    </Button>
+                </div>
+                <p className="mt-2 text-sm text-(--storage-secondary)">每天自动备份一次全部画布，保留最近 3 份，旧的自动删除。备份只保存在本机，不上传云端；只含画布数据，不含渠道密钥等配置。</p>
+                <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+                    <span className="flex items-center gap-2">
+                        <SettingsNetworkSwitch id="canvas-backup-enabled" aria-label="自动备份画布" checked={backup?.enabled ?? true} onCheckedChange={(checked) => void toggleBackup(checked)} />
+                        自动备份
+                    </span>
+                    <span className="text-(--storage-secondary)">上次备份：{backup?.lastBackupAt ? formatBackupTime(backup.lastBackupAt) : "尚未备份"}</span>
+                    <span className="text-(--storage-secondary)">已保留 {backup?.copies.length ?? 0} / 3 份</span>
+                </div>
+                {backup && backup.copies.length > 0 && (
+                    <ul className="mt-4 space-y-2">
+                        {backup.copies.map((copy) => (
+                            <li key={copy.key} className="flex items-center gap-2 text-sm">
+                                <span>{formatBackupTime(copy.createdAt)}</span>
+                                <span className="text-(--storage-secondary) tabular-nums">{formatStorageBytes(copy.size)}</span>
+                                <Button type="button" variant="ghost" className="ml-auto" onClick={() => void downloadBackup(copy.key)}>
+                                    <Download aria-hidden className="size-3.5" />下载
+                                </Button>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
         </div>
     );
+}
+
+function formatBackupTime(value: string) {
+    return new Date(value).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
 function formatStoragePercent(percent: number) {

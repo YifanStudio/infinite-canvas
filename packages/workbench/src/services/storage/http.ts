@@ -55,7 +55,7 @@ export function createHttpStorage(): StorageAdapter {
     function collection(name: string): StorageCollection {
         if (collections.has(name)) return collections.get(name)!;
         const endpoint = `/api/storage/${encodeURIComponent(name)}`;
-        const binary = name === "images" || name === "previews" || name === "media" || name.startsWith("plugin-files:");
+        const binary = name === "images" || name === "previews" || name === "media" || name === "backups" || name.startsWith("plugin-files:");
         const callbacks = new Set<(key: string | null) => void>();
         listeners.set(name, callbacks);
         async function read(key: string) {
@@ -166,7 +166,7 @@ export function createHttpStorage(): StorageAdapter {
             },
         },
         preferences,
-        images: collection("images"), previews: collection("previews"), media: collection("media"),
+        images: collection("images"), previews: collection("previews"), media: collection("media"), backups: collection("backups"),
         agentRecords: collection("agentRecords"),
         imageRecords: collection("imageRecords"), videoRecords: collection("videoRecords"), audioRecords: collection("audioRecords"),
         chats: {
