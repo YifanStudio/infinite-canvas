@@ -29,6 +29,7 @@ export const channelPresets: ChannelPreset[] = [
     { id: "kling-video", name: "可灵 Kling 视频", capability: "video", baseUrl: "https://api-beijing.klingai.com" },
     { id: "vidu-video", name: "Vidu 视频", capability: "video", baseUrl: "https://api.vidu.cn" },
     { id: "wan-video", name: "万相 Wan 视频", capability: "video", baseUrl: "https://dashscope.aliyuncs.com" },
+    { id: "happywan-video", name: "HappyWan 视频", capability: "video", baseUrl: "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com", modelHint: "先把服务地址里的 {WorkspaceId} 换成你百炼业务空间的 ID，地域与 API Key 须同地域（默认北京 cn-beijing）；模型 ID 填 happywan（标准版）或 happywan-prime（优速版）" },
     { id: "minimax-image", name: "MiniMax 图片", capability: "image", baseUrl: "https://api.minimax.cn/v1" },
     { id: "seedream-image", name: "Seedream 图片", capability: "image", baseUrl: "https://ark.cn-beijing.volces.com/api/v3" },
     { id: "wan-image", name: "万相 Wan 图片", capability: "image", baseUrl: "https://dashscope.aliyuncs.com" },

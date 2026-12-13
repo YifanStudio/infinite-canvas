@@ -756,6 +756,15 @@ const wanModes = [
         input: { prompt: "测试提示词", audio_url: audioUrl },
         parameters: { resolution: "720P", ratio: "16:9", duration: 6 },
     },
+    {
+        model: "happywan", images: [imageUrl, lastImageUrl], service: "video-generation",
+        input: { prompt: "测试提示词", media: [{ type: "first_frame", url: imageUrl }, { type: "last_frame", url: lastImageUrl }] },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+    },
+    {
+        model: "happywan-prime", service: "video-generation", input: { prompt: "测试提示词" },
+        parameters: { resolution: "720P", ratio: "16:9", duration: 6, watermark: false, audio: true },
+    },
 ];
 for (const mode of wanModes) {
     wan.cases.push({

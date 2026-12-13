@@ -26,7 +26,7 @@ export const wanScripts = [createVideoProtocolScript(
 }`,
         create: String.raw`const frames = model.includes("-kf2v");
 const speech = model.includes("-s2v");
-const media = model.startsWith("wan3.") || /^wan2\.7-(i2v|r2v)(-|$)/.test(model);
+const media = model.startsWith("happywan") || model.startsWith("wan3.") || /^wan2\.7-(i2v|r2v)(-|$)/.test(model);
 const service = frames || speech ? "image2video" : "video-generation";
 const input = { prompt };
 const parameters = {
