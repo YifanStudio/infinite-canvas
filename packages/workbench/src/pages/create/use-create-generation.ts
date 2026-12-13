@@ -45,7 +45,7 @@ function buildVideoConfig(config: AiConfig, model: string): AiConfig {
     return {
         ...config, model, videoModel: model,
         size: normalizeVideoSizeValue(config.size),
-        videoSeconds: normalizeVideoSeconds(config.videoSeconds),
+        videoSeconds: normalizeVideoSeconds(config.videoSeconds, model),
         vquality: normalizeResolution(config.vquality),
         videoGenerateAudio: String(boolConfig(config.videoGenerateAudio, true)),
         videoWatermark: String(boolConfig(config.videoWatermark, false)),
@@ -53,9 +53,9 @@ function buildVideoConfig(config: AiConfig, model: string): AiConfig {
     };
 }
 
-function normalizeVideoSeconds(value: string) {
+function normalizeVideoSeconds(value: string, model: string) {
     if (String(value) === "-1") return "-1";
-    return clampVideoSeconds(value);
+    return clampVideoSeconds(value, model);
 }
 
 function normalizeResolution(value: string) {

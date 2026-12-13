@@ -23,7 +23,8 @@
 + [新增] 画布节点直接生成写入生成记录：画布里生图/视频/音频节点开始生成、重试、角度或遮罩编辑时，生成记录与创作页写进同一份存储（生成中/已完成/生成失败/已中断），画布底部工具栏“生成记录”与创作页历史里都能看到；文本生成没有可写的记录存储，不写入。
 + [新增] 组顶栏增加“加入对话（n）”：点后把组内 n 个节点写进 Agent 输入框草稿（标题、类型与节点 ID），同时打开右侧 Agent 面板并切到聊天页签；发送后 Agent 按 ID 用 canvas_get_nodes 读节点详情、按需用 canvas_view_image 看图，再结合这些节点继续对话。引用只写进当前画布的对话草稿，不跨画布；不自动发送，需用户自己点发送。
 + [新增] 即梦视频接线（经火山方舟 Ark 的 Seedance 路线，单个 API Key）：Seedance 模型自动走“Seedance 协议视频”调用脚本（提交任务、轮询状态、取回视频 URL 存为节点），首尾帧引用位按官方角色 first_frame / last_frame 提交，参考图/视频/音频走 reference 角色；Seedance 渠道的模型列表拉取地址修正为方舟 /api/v3/models，手动添加模型时提示应填的模型 ID（如 doubao-seedance-2-5-260628）；未填 Key 时如实提示未配置，不伪造已连接。视觉接口（visual.volcengineapi.com，AK/SK 签名）的即梦视频 3.0 路线本次不做，留作后续备选。
-+ [新增] HappyWan 视频接线：常用渠道增加“HappyWan 视频”预设卡（共 24 个），服务地址为业务空间专属域名占位 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com，手动添加模型时提示换成自己的业务空间 ID、地域与 API Key 须同地域、模型 ID 填 happywan / happywan-prime；happywan 与万相 Wan 模型自动识别为视频并走“Wan 协议视频”调用脚本（异步提交、轮询、取回视频 URL），首尾帧与参考素材按 media 提交；画布视频时长上限仍为 30 秒，HappyWan 的 31–45 秒暂未放开。
++ [新增] HappyWan 视频接线：常用渠道增加“HappyWan 视频”预设卡（共 24 个），服务地址为业务空间专属域名占位 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com，手动添加模型时提示换成自己的业务空间 ID、地域与 API Key 须同地域、模型 ID 填 happywan / happywan-prime；happywan 与万相 Wan 模型自动识别为视频并走“Wan 协议视频”调用脚本（异步提交、轮询、取回视频 URL），首尾帧与参考素材按 media 提交。
++ [调整] 视频时长上限按模型区分：HappyWan（happywan / happywan-prime / happywan-prime-us）可选到 45 秒，其他视频模型仍最高 30 秒；超限提交时上游如实报错。
 
 ## v1.0.0 - 2026-11-24
 

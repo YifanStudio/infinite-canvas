@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infin
 
 import { type CanvasTheme } from "@workbench/lib/canvas-theme";
 import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/generation-options";
-import { clampVideoSeconds, computeVideoSize, inferVideoRatio, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
+import { clampVideoSeconds, computeVideoSize, inferVideoRatio, maxVideoSeconds, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
 import { type AiConfig } from "@workbench/stores/use-config-store";
 
@@ -31,7 +31,8 @@ type VideoSettingsPanelProps = {
 };
 
 export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[320px] space-y-4 rounded-2xl px-1 py-0.5" }: VideoSettingsPanelProps) {
-    const seconds = Number(clampVideoSeconds(config.videoSeconds || "6"));
+    const maxSeconds = maxVideoSeconds(config.model || config.videoModel);
+    const seconds = Number(clampVideoSeconds(config.videoSeconds || "6", config.model || config.videoModel));
     const videoMode = normalizeVideoModeValue(config.videoMode);
     const resolution = parseVideoResolution(config.vquality);
     const selectedRatio = inferVideoRatio(config.videoSize || "auto");
@@ -89,8 +90,8 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
             </SettingGroup>
             <SettingGroup title="秒数" color={theme.node.muted}>
                 <div className="flex items-center gap-3" onMouseDown={(event) => event.stopPropagation()}>
-                    <DurationSlider seconds={seconds} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} />
-                    <SecondsInput value={seconds} theme={theme} onCommit={(value) => onConfigChange("videoSeconds", String(value))} />
+                    <DurationSlider seconds={seconds} max={maxSeconds} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} />
+                    <SecondsInput value={seconds} max={maxSeconds} theme={theme} onCommit={(value) => onConfigChange("videoSeconds", String(value))} />
                     <span className="shrink-0 text-sm" style={{ color: theme.node.muted }}>s</span>
                 </div>
             </SettingGroup>
@@ -175,11 +176,11 @@ function ResolutionInput({ value, theme, onChange }: { value: string; theme: Can
     );
 }
 
-function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: CanvasTheme; onChange: (value: number) => void }) {
+function DurationSlider({ seconds, max, theme, onChange }: { seconds: number; max: number; theme: CanvasTheme; onChange: (value: number) => void }) {
     const [tipOpen, setTipOpen] = useState(false);
     const [tipInteraction, setTipInteraction] = useState<"keyboard" | "drag" | null>(null);
     const drag = useRef<{ pointerId: number; seconds: number; x: number } | null>(null);
-    const span = VIDEO_SECONDS_MAX - VIDEO_SECONDS_MIN;
+    const span = max - VIDEO_SECONDS_MIN;
     // MouseEvent 使用整数页面坐标，触摸使用实际触点坐标。
     const pointerX = (event: PointerEvent) => event.pointerType === "mouse" ? Math.floor(event.pageX) : event.pageX;
 
@@ -188,9 +189,9 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
         if (!start || event.pointerId !== start.pointerId) return;
         event.preventDefault();
         const delta = (pointerX(event) - start.x) / event.currentTarget.getBoundingClientRect().width * span;
-        const value = Math.max(VIDEO_SECONDS_MIN, Math.min(VIDEO_SECONDS_MAX, start.seconds + delta));
+        const value = Math.max(VIDEO_SECONDS_MIN, Math.min(max, start.seconds + delta));
         // 等距时沿用原滑块的取整顺序：端点、按下时的值、最近的整秒。
-        const next = [VIDEO_SECONDS_MIN, VIDEO_SECONDS_MAX, start.seconds, Math.round(value)].reduce((best, candidate) =>
+        const next = [VIDEO_SECONDS_MIN, max, start.seconds, Math.round(value)].reduce((best, candidate) =>
             Math.abs(candidate - value) < Math.abs(best - value) ? candidate : best);
         if (next !== seconds) onChange(next);
     }
@@ -209,14 +210,14 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
         if (event.key.startsWith("Arrow") && !event.shiftKey) return;
         // 翻页两秒，Shift+方向键一秒，普通方向键和端点仍由 Radix 处理。
         event.preventDefault();
-        const next = Number(clampVideoSeconds(String(seconds + delta)));
+        const next = Math.max(VIDEO_SECONDS_MIN, Math.min(max, seconds + delta));
         if (next !== seconds) onChange(next);
     }
 
     return <TooltipProvider>
         <Slider.Root className="group relative mx-[5px] my-[11px] flex h-3 min-w-0 flex-1 touch-none items-center py-1 select-none"
             style={{ "--duration-active": theme.node.activeStroke, "--duration-handle": theme.toolbar.panel, color: theme.node.text } as CSSProperties}
-            min={VIDEO_SECONDS_MIN} max={VIDEO_SECONDS_MAX} step={1} value={[seconds]} onValueChange={([value]) => onChange(value)}
+            min={VIDEO_SECONDS_MIN} max={max} step={1} value={[seconds]} onValueChange={([value]) => onChange(value)}
             onKeyDown={handleKey} onPointerMove={moveThumb}
             onPointerDown={(event) => { if (event.button === 0) setTipInteraction("drag"); else event.preventDefault(); }}
             onLostPointerCapture={() => { drag.current = null; setTipInteraction(null); }}>
@@ -238,9 +239,9 @@ function DurationSlider({ seconds, theme, onChange }: { seconds: number; theme: 
     </TooltipProvider>;
 }
 
-function SecondsInput({ value, theme, onCommit }: { value: number; theme: CanvasTheme; onCommit: (value: number) => void }) {
+function SecondsInput({ value, max, theme, onCommit }: { value: number; max: number; theme: CanvasTheme; onCommit: (value: number) => void }) {
     const commit = (input: HTMLInputElement) => {
-        const next = Number(clampVideoSeconds(input.value));
+        const next = Math.max(VIDEO_SECONDS_MIN, Math.min(max, Math.floor(Number(input.value) || 6)));
         input.value = String(next);
         onCommit(next);
     };
@@ -250,7 +251,7 @@ function SecondsInput({ value, theme, onCommit }: { value: number; theme: Canvas
             <input
                 type="number"
                 min={VIDEO_SECONDS_MIN}
-                max={VIDEO_SECONDS_MAX}
+                max={max}
                 className="min-w-0 flex-1 bg-transparent px-2 text-center outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 defaultValue={value}
                 key={value}
