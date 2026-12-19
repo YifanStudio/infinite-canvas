@@ -9,8 +9,10 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import os from 'node:os';
 
-const PORT = 18741;
-const STORE = new URL('./thread.jsonl', import.meta.url);
+const PORT = Number(process.env.EVERSCRIPT_QUEUE_PORT) || 18741;
+const STORE = process.env.EVERSCRIPT_QUEUE_STORE
+  ? new URL(`file://${process.env.EVERSCRIPT_QUEUE_STORE}`)
+  : new URL('./thread.jsonl', import.meta.url);
 const load = () => fs.existsSync(STORE)
   ? fs.readFileSync(STORE, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
 const save = rows => fs.writeFileSync(STORE, rows.map(r => JSON.stringify(r)).join('\n') + '\n');

@@ -1,7 +1,7 @@
 // EverScript 剧本台页面：集/场/镜管理、审阅门与定版锁、资产引用、看板、
 // 右侧对话栏直连本机队列服务（127.0.0.1:18741，Cooper hook 轮询回复）。
 import { useCallback, useEffect, useMemo, useRef, useState} from "react";
-import { BookOpenText, Check, ChevronRight, Copy, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Send, Trash2, Upload, X} from "lucide-react";
+import { BookOpenText, Check, ChevronRight, Copy, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Send, Trash2, Undo2, Upload, X} from "lucide-react";
 import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
@@ -9,15 +9,16 @@ importMarkdown, latestPrompt, logHistory, newEpisode, newScene, newShot, now, re
 sampleProject, uid, unfinalizedRefs, validateProject,
 type Asset, type AssetKind, type PromptKind, type ScriptProject, type Shot, type Status,
 } from "../core/model";
+import { COOPER, PERMISSION_LABEL, contactsSignature, loadContacts, type Contact } from "../core/contacts";
 
 export const SCRIPT_DOMAIN = "script";
 const AUTOSAVE_KEY = "everscript:project";
-const QUEUE = "http://127.0.0.1:18741";
 type Tab = "script" | "shots" | "assets" | "board";
 type AssetSort = "refs" | "status" | "recent";
 const ASSET_SORT_LABEL: Record<AssetSort, string> = { refs: "常用", status: "状态", recent: "最近修改" };
 const STATUS_RANK: Record<Status, number> = { review: 0, draft: 1, locked: 2, void: 3 };
 interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean}
+const EMPTY_CHAT: ChatMsg[] = [];
 
 const badgeCls = (s: Status) => `es-badge${s === "review"? " es-review": s === "locked"? " es-locked": s === "void"? " es-warn": ""}`;
 function download(name: string, text: string, type = "text/plain;charset=utf-8") {
@@ -42,10 +43,30 @@ const [tab, setTab] = useState<Tab>("shots");
 const [promptKind, setPromptKind] = useState<PromptKind>("firstFrame");
 const [promptDraft, setPromptDraft] = useState("");
 const [notice, setNotice] = useState("");
-const [chat, setChat] = useState<ChatMsg[]>([]);
-const [chatOnline, setChatOnline] = useState<boolean | null>(null);
+const [contacts, setContacts] = useState<Contact[]>(loadContacts);
+const [chatTargetId, setChatTargetId] = useState<string>(() => {
+try { return localStorage.getItem("everscript:chat-target") || "cooper";} catch { return "cooper";}
+});
+const enabledContacts = contacts.filter((c) => c.enabled);
+const chatTarget = enabledContacts.find((c) => c.id === chatTargetId)?? COOPER;
+const [threads, setThreads] = useState<Record<string, ChatMsg[]>>({});
+const [online, setOnline] = useState<Record<string, boolean | null>>({});
+const chat = threads[chatTarget.id]?? EMPTY_CHAT;
+const chatOnline = online[chatTarget.id]?? null;
 const [chatInput, setChatInput] = useState("");
-const [chatTarget, setChatTarget] = useState("Cooper");
+const selectContact = (id: string) => {
+setChatTargetId(id);
+try { localStorage.setItem("everscript:chat-target", id);} catch { /* 本机配置不可写只影响下次打开 */ }
+};
+// 通讯录配置在设置层改，轮询签名同步进对话区，不需刷新。
+useEffect(() => {
+let sig = contactsSignature();
+const t = setInterval(() => {
+const next = contactsSignature();
+if (next !== sig) { sig = next; setContacts(loadContacts());}
+}, 2500);
+return () => clearInterval(t);
+}, []);
 const rightRef = useRef<HTMLElement>(null);
 const [closedSec, setClosedSec] = useState<Record<string, boolean>>(() => {
 try { return JSON.parse(localStorage.getItem("everscript:closed-sec") || "{}");} catch { return {};}
@@ -62,14 +83,20 @@ const secHead = (key: string, title: string) => (
 const [rightTab, setRightTab] = useState<"detail" | "chat">(() => {
 try { return localStorage.getItem("everscript:right-tab") === "chat"? "chat": "detail";} catch { return "detail";}
 });
-const [seenChat, setSeenChat] = useState(0);
+const [seenChat, setSeenChat] = useState<Record<string, number>>({});
 const switchRightTab = (t: "detail" | "chat") => {
 setRightTab(t);
 try { localStorage.setItem("everscript:right-tab", t);} catch { /* 偏好不可写只影响下次 */ }
-if (t === "chat") setSeenChat(chat.length);
 };
-useEffect(() => { if (rightTab === "chat") setSeenChat(chat.length); }, [chat, rightTab]);
-const chatUnread = rightTab !== "chat" && chat.length > seenChat && chat[chat.length - 1]?.role !== "user";
+useEffect(() => {
+if (rightTab === "chat") setSeenChat((prev) => ({...prev, [chatTarget.id]: chat.length}));
+}, [chat, rightTab, chatTarget.id]);
+const contactUnread = (c: Contact) => {
+const msgs = threads[c.id]?? [];
+return msgs.length > (seenChat[c.id]?? 0) && msgs[msgs.length - 1]?.role !== "user"
+&& !(rightTab === "chat" && c.id === chatTarget.id);
+};
+const chatUnread = contacts.some(contactUnread);
 const [rightCollapsed, setRightCollapsed] = useState(() => {
 try { return localStorage.getItem("everscript:right-collapsed") === "1";} catch { return false;}
 });
@@ -176,34 +203,44 @@ assetSort === "refs"? refCount(project, b.id) - refCount(project, a.id) || b.upd
 : assetSort === "status"? STATUS_RANK[a.status] - STATUS_RANK[b.status] || refCount(project, b.id) - refCount(project, a.id)
 : b.updatedAt.localeCompare(a.updatedAt));
 
-// ---- 对话栏：轮询本机队列 /thread，发送 POST /send 带当前镜上下文 ----
+// ---- 对话栏：每个联系人一条独立队列线程，轮询 /thread 探测连接并取回复 ----
+// 上下文最小化：只带当前集/场/镜标签与 Liu 主动发送/送审的文本，不发全工程。
+const contactsRef = useRef(contacts); contactsRef.current = contacts;
 const refreshChat = useCallback(async () => {
+await Promise.all(contactsRef.current.map(async (c) => {
 try {
-const r = await fetch(`${QUEUE}/thread`, { signal: AbortSignal.timeout(3000)});
+const r = await fetch(`http://${c.host}/thread`, { signal: AbortSignal.timeout(3000)});
 if (!r.ok) throw new Error(String(r.status));
-setChat(await r.json()); setChatOnline(true);
-} catch { setChatOnline(false);}
+const msgs = await r.json() as ChatMsg[];
+setThreads((prev) => ({...prev, [c.id]: msgs}));
+setOnline((prev) => ({...prev, [c.id]: true}));
+} catch { setOnline((prev) => ({...prev, [c.id]: false}));}
+}));
 }, []);
-useEffect(() => { const el = chatLogRef.current; if (el) el.scrollTop = el.scrollHeight; }, [chat]);
+useEffect(() => { const el = chatLogRef.current; if (el) el.scrollTop = el.scrollHeight; }, [chat, chatTarget.id]);
 useEffect(() => {
 void refreshChat();
 const t = setInterval(() => void refreshChat(), 2500);
 return () => clearInterval(t);
-}, [refreshChat]);
-const postQueue = async (text: string, context: string) => {
-const r = await fetch(`${QUEUE}/send`, { method: "POST", headers: { "Content-Type": "application/json"},
-body: JSON.stringify({ text, context})});
+}, [refreshChat, contacts]);
+const postQueue = async (contact: Contact, text: string, context: string) => {
+const r = await fetch(`http://${contact.host}/send`, { method: "POST", headers: { "Content-Type": "application/json"},
+body: JSON.stringify({ text, context}), signal: AbortSignal.timeout(5000)});
 if (!r.ok) throw new Error(String(r.status));
 };
 const sendChat = async () => {
 const text = chatInput.trim(); if (!text) return;
 try {
-await postQueue(text, contextLabel);
-setChatInput(""); setChatOnline(true); void refreshChat();
-setNotice("已发送，Cooper 回复会落进对话栏（约十几秒）");
-} catch { setChatOnline(false); setNotice("队列服务离线，消息没发出去");}
+await postQueue(chatTarget, text, contextLabel);
+setChatInput(""); setOnline((prev) => ({...prev, [chatTarget.id]: true})); void refreshChat();
+setNotice(`已发送给 ${chatTarget.name}，回复会落进对话栏（约十几秒）`);
+} catch {
+setOnline((prev) => ({...prev, [chatTarget.id]: false}));
+setNotice(`${chatTarget.name} 的队列离线，消息没发出去`);
+}
 };
-// 送 Cooper 审：当前集全文+审稿指令经队列发出，成功才置待审；离线不误改状态。定版仍只有 Liu。
+// 送审：当前集全文+审稿指令经队列发给当前对话对象，成功才置待审；离线不误改状态。
+// 剧本以 Cooper 为主，其他 Muse 意见只作候选，由 Cooper 合并或 Liu 拍板；定版仍只有 Liu。
 const sendForReview = async () => {
 if (!ep) return;
 const body = ep.scenes.map((sc) => [
@@ -215,16 +252,22 @@ const text = `【送审】请审第 ${ep.no} 集《${ep.title}》，当前停在
 + "按审稿标准给意见：每个人物在场理由、每个反应支点、机制一遍看懂、每场必要性、台词像人说话；"
 + "指出问题并给改法，改稿只作待审建议，不要替我定版。\n\n" + body;
 try {
-await postQueue(text, contextLabel);
-setChatOnline(true);
+await postQueue(chatTarget, text, contextLabel);
+setOnline((prev) => ({...prev, [chatTarget.id]: true}));
 mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "review"; },
-`第 ${ep.no} 集送 ${chatTarget} 审`);
+`第 ${ep.no} 集送 ${chatTarget.name} 审`);
 void refreshChat();
-setNotice(`第 ${ep.no} 集已送 ${chatTarget} 审，意见会落进对话区；定版仍由你拍`);
+setNotice(`第 ${ep.no} 集已送 ${chatTarget.name} 审，意见会落进对话区；定版仍由你拍`);
 } catch {
-setChatOnline(false);
-setNotice("队列离线，送审没送出，本集状态未改。重启 Everboard 带起队列后再送");
+setOnline((prev) => ({...prev, [chatTarget.id]: false}));
+setNotice(`${chatTarget.name} 队列离线，送审没送出，本集状态未改。对方队列起来后再送`);
 }
+};
+// 权限落地：写待审/拆镜转写联系人的回复可一键转待审对照稿并署名；只读只展示。任何联系人不能定版。
+const toPendingDraft = (m: ChatMsg) => {
+mutate((p) => { p.pendingDrafts.push({ id: uid(), author: chatTarget.name, createdAt: now(),
+context: contextLabel, text: m.text, state: "pending"}); }, `${chatTarget.name} 回复转待审对照稿`);
+setNotice(`已转待审对照稿（署名 ${chatTarget.name}），在制片看板批准或驳回`);
 };
 
 // ---- 镜操作 ----
@@ -383,7 +426,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 {ep && <span className="es-cur-ep">当前 <b>第 {ep.no} 集《{ep.title}》</b><span className={badgeCls(ep.status)}>{STATUS_LABEL[ep.status]}</span></span>}
                 <div className="es-spacer" />
                 <div className="es-conn"><span className={`es-dot${chatOnline ? "" : " es-off"}`} />
-                    Cooper {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "队列离线"}</div>
+                    {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}</div>
                 <button onClick={loadSample}>载入示例</button>
                 <button onClick={() => importRef.current?.click()}><Upload size={13} />导入</button>
                 <input ref={importRef} type="file" accept=".md,.markdown,.json,.everscript" className="es-hidden"
@@ -392,10 +435,14 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     <Download size={13} />导出 MD</button>
                 <button onClick={() => download(`${project.name}.everscript.json`, JSON.stringify(project, null, 2), "application/json")}>
                     导出工程</button>
+                {ep?.status === "review" && <button title="撤回本集送审，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
+                    onClick={() => { mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "draft"; },
+                        `第 ${ep.no} 集撤回送审`); setNotice(`第 ${ep.no} 集已撤回送审，回到草稿`); }}>
+                    <Undo2 size={13} />撤回送审</button>}
                 <button className="es-primary" disabled={!ep || ep.status === "locked"}
-                    title={`把当前集全文经对话队列发给 ${chatTarget} 审（收件人跟随对话区对话对象），意见回对话区；定版仍由你拍`}
+                    title={`把当前集全文经对话队列发给 ${chatTarget.name} 审（收件人跟随对话区对话对象），意见回对话区；定版仍由你拍`}
                     onClick={() => void sendForReview()}>
-                    送审<span className="es-review-to">· {chatTarget}</span></button>
+                    送审<span className="es-review-to">· {chatTarget.name}</span></button>
             </header>
 
             <div className="es-tabbar">
@@ -494,10 +541,15 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     })} />
                                 <p className="es-note">场状态：{STATUS_LABEL[scene.status]}。剧本改动只标下游镜需复核，不静默覆盖已定版分镜。</p>
                                 <div className="es-row">
-                                    <button onClick={() => mutate((p) => {
-                                        const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
-                                        if (s) { s.status = "review"; s.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; }); }
-                                    }, `场 ${scene.no} 剧本送审`)}>本场送审</button>
+                                    {scene.status === "review"
+                                        ? <button onClick={() => mutate((p) => {
+                                            const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
+                                            if (s) s.status = "draft";
+                                        }, `场 ${scene.no} 撤回送审`)}><Undo2 size={13} />撤回送审</button>
+                                        : <button onClick={() => mutate((p) => {
+                                            const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
+                                            if (s) { s.status = "review"; s.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; }); }
+                                        }, `场 ${scene.no} 剧本送审`)}>本场送审</button>}
                                 </div>
                             </div>
                         )}
@@ -668,7 +720,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                             : undefined })} /></label>
                             </div>}
                             <div className="es-actions">
-                                <button onClick={() => patchAsset({ status: "review" }, `${asset.name} 送审`)}>送审</button>
+                                {asset.status === "review"
+                                    ? <button onClick={() => patchAsset({ status: "draft" }, `${asset.name} 撤回送审`)}><Undo2 size={13} />撤回送审</button>
+                                    : <button onClick={() => patchAsset({ status: "review" }, `${asset.name} 送审`)}>送审</button>}
                                 <button className="es-primary" onClick={() => patchAsset({ status: "locked" }, `${asset.name} 定版`)}>
                                     <Lock size={13} />定版并锁</button>
                                 <button onClick={() => patchAsset({ status: "void" }, `${asset.name} 作废`)}>作废</button>
@@ -771,6 +825,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     <span><b>v{v.version}</b> {v.author} · {STATUS_LABEL[v.status]}{v.note ? `（${v.note}）` : ""}</span>
                                     <span className="es-row">
                                         {v.status === "draft" && <button onClick={() => setPromptStatus(v.id, "review")}>送审</button>}
+                                        {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "draft")}>撤回送审</button>}
                                         {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "locked")}>定版</button>}
                                         {v.status !== "void" && <button onClick={() => setPromptStatus(v.id, "void")}>作废</button>}
                                     </span>
@@ -805,7 +860,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         </>
                         <>
                             <div className="es-actions">
-                                <button onClick={() => { patchShot({ status: "review" }, `镜 ${shot.no} 送审`); setNotice(`镜 ${shot.no} 已送审`); }}>送审本镜</button>
+                                {shot.status === "review"
+                                    ? <button onClick={() => { patchShot({ status: "draft" }, `镜 ${shot.no} 撤回送审`); setNotice(`镜 ${shot.no} 已撤回送审，回到草稿`); }}><Undo2 size={13} />撤回送审</button>
+                                    : <button onClick={() => { patchShot({ status: "review" }, `镜 ${shot.no} 送审`); setNotice(`镜 ${shot.no} 已送审`); }}>送审本镜</button>}
                                 <button className="es-primary" onClick={() => {
                                     const miss = unfinalizedRefs(project, shot);
                                     if (miss.length) { setNotice(`审阅门拦下：${miss.map((a) => a.name).join("、")}未定版，先定版资产再定版本镜`); return; }
@@ -833,16 +890,25 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     <div className="es-chat-head">
                         <div className="es-chat-title">对话
                             <div className="es-who-tabs">
-                                <button className={chatTarget === "Cooper" ? "es-on" : ""} onClick={() => setChatTarget("Cooper")}>Cooper</button>
-                                <button disabled title="V2 通讯录逐个添加">其他 Muse</button>
+                                {enabledContacts.map((c) => (
+                                    <button key={c.id} className={chatTarget.id === c.id ? "es-on" : ""}
+                                        title={`${c.role || c.name} · ${PERMISSION_LABEL[c.permission]} · ${online[c.id] ? "已连接" : "未连接"}`}
+                                        onClick={() => selectContact(c.id)}>
+                                        <span className={`es-dot${online[c.id] ? "" : " es-off"}`} />{c.name}
+                                        {contactUnread(c) && <span className="es-unread" aria-label="有新回复" />}</button>
+                                ))}
                             </div>
                         </div>
                         <div className="es-conn-line"><span className={`es-dot${chatOnline ? "" : " es-off"}`} />
-                            Cooper {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "队列离线"} · DeepSeek 未接入 · 其他 Muse 未接入（V2）</div>
+                            {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}
+                            {chatTarget.role ? ` · ${chatTarget.role}` : ""} · 权限：{PERMISSION_LABEL[chatTarget.permission]}
+                            {chatTarget.permission === "split" && "（本批只标记，不自动落镜）"}
+                            {chatTarget.permission === "read" && "（回复只展示）"} · 通讯录配置在设置 → Agent配置 · DeepSeek 未接入（后续）</div>
                     </div>
                     {chatOnline === false && (
-                        <p className="es-offline">队列服务没在跑，对话栏离线。队列随 Everboard 本地服务自动带起，
-                            重启 Everboard 后再回来发话；仍离线就看服务日志里「EverScript 对话队列」几行。管理功能不受影响。</p>
+                        <p className="es-offline">{chatTarget.builtin
+                            ? "队列服务没在跑，对话栏离线。队列随 Everboard 本地服务自动带起，重启 Everboard 后再回来发话；仍离线就看服务日志里「EverScript 对话队列」几行。管理功能不受影响。"
+                            : `${chatTarget.name} 未连接：对方队列没开通、没在跑，或不在同一 Tailscale 私有网。把开通指引发给对方，对方队列起来后这里会自动变已连接。`}</p>
                     )}
                     <div className="es-chat-log" ref={chatLogRef}>
                         {chat.length === 0 && chatOnline && <div className="es-empty">暂无消息。发一句试试，自动带当前上下文。</div>}
@@ -851,28 +917,36 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             const showCtx = m.role === "user" && m.context &&
                                 !(prev?.role === "user" && prev.context === m.context);
                             const showName = m.role !== "user" && prev?.role === "user";
+                            const converted = m.role !== "user" && project.pendingDrafts.some(
+                                (d) => d.author === chatTarget.name && d.text === m.text && d.state === "pending");
                             return (
                                 <div key={m.id} className={`es-msg-row${m.role === "user" ? " es-me" : ""}`}>
                                     {showCtx && <div className="es-ctx">{m.context}</div>}
-                                    {showName && <div className="es-who2">Cooper</div>}
+                                    {showName && <div className="es-who2">{chatTarget.name}</div>}
                                     <div className="es-msg">{m.text}</div>
+                                    {m.role !== "user" && chatTarget.permission !== "read" && (
+                                        <button className="es-msg-act" disabled={converted}
+                                            title="把这条回复转成待审对照稿（署名该联系人），在制片看板批准或驳回；不直接落正文"
+                                            onClick={() => toPendingDraft(m)}>
+                                            {converted ? "已转待审" : "转待审对照稿"}</button>
+                                    )}
                                 </div>
                             );
                         })}
                         {awaiting && (
                             <div className="es-msg-row">
-                                <div className="es-who2">Cooper</div>
+                                <div className="es-who2">{chatTarget.name}</div>
                                 <div className="es-msg es-typing">{awaitingLong
-                                    ? "回复有点慢，可能 Cooper 那边正忙或通道断了；消息还在队列里，连上会自动回。"
-                                    : "Cooper 正在回复…"}</div>
+                                    ? `回复有点慢，可能 ${chatTarget.name} 那边正忙或通道断了；消息还在队列里，连上会自动回。`
+                                    : `${chatTarget.name} 正在回复…`}</div>
                             </div>
                         )}
                     </div>
                     <div className="es-chat-in">
                         <span className="es-ctx-chip">当前上下文：{contextLabel}</span>
                         <div className="es-input-row">
-                            <textarea value={chatInput} rows={2} aria-label={`跟 ${chatTarget} 说`}
-                                placeholder={`跟 ${chatTarget} 说…（自动带${shot ? `镜 ${shot.no}` : "当前场"}上下文）`}
+                            <textarea value={chatInput} rows={2} aria-label={`跟 ${chatTarget.name} 说`}
+                                placeholder={`跟 ${chatTarget.name} 说…（自动带${shot ? `镜 ${shot.no}` : "当前场"}上下文）`}
                                 onChange={(e) => setChatInput(e.target.value)}
                                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChat(); } }} />
                             <button className="es-primary es-send" onClick={() => void sendChat()} disabled={!chatInput.trim()}>

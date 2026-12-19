@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import axios from "axios";
 import { unpackTar } from "modern-tar";
 import npa from "npm-package-arg";
 import { createPluginPackage, fetchPluginIndex, fetchPluginTarball, pluginArchiveFiles, pluginIdFromName, pluginMetaSchema, readPluginArchive, readPluginClientFiles, DEFAULT_PLUGIN_REGISTRY, PLUGIN_PACKAGE_MAX_BYTES, PluginError, pluginRegistrySchema, type InstalledPlugin, type PluginAdapter, type PluginInstall, type PluginPackageInfo, type PluginRegistryConfig } from "@infinite-canvas/shared/plugins";
@@ -17,10 +18,23 @@ function isPluginFolder(name: string) {
     catch { return false; }
 }
 
-async function fetchResource(url: string, signal?: AbortSignal) {
-    const response = await fetch(url, { signal });
-    if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-    return response;
+/**
+ * 下载插件资源：axios 默认读取 HTTPS_PROXY/HTTP_PROXY 环境变量走代理（Clash 等），
+ * 原生 fetch 直连在国内连 raw/jsDelivr 都不稳定。单源 15 秒超时，双源回退在 shared 层。
+ */
+async function fetchResource(url: string, signal?: AbortSignal): Promise<Response> {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch (error) { throw new PluginError("PLUGIN_REGISTRY_INVALID", { cause: error }); }
+    if (!["http:", "https:"].includes(parsed.protocol)) throw new PluginError("PLUGIN_REGISTRY_INVALID");
+    try {
+        const response = await axios.get<ArrayBuffer>(url, { responseType: "arraybuffer", timeout: 15000, signal, maxRedirects: 5, validateStatus: () => true });
+        if (response.status >= 400 && response.status < 500) throw new PluginError("PLUGIN_REGISTRY_INVALID");
+        if (response.status >= 500) throw new PluginError("PLUGIN_NETWORK_FAILED");
+        return new Response(response.data);
+    } catch (error) {
+        if (error instanceof PluginError || signal?.aborted) throw error;
+        throw new PluginError("PLUGIN_NETWORK_FAILED", { cause: error });
+    }
 }
 
 function unpackFiles(bytes: Uint8Array) {

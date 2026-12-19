@@ -1,6 +1,7 @@
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
-import { ExternalLink, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@infinite-canvas/plugin-sdk/ui/select";
 import { toast } from "sonner";
 import type { ModelChannel } from "@infinite-canvas/shared/channels";
@@ -167,30 +168,49 @@ function ChannelPresetPicker({ onPick }: { onPick: (preset: ChannelPreset) => vo
 }
 
 function ChannelSponsorPicker({ onPick }: { onPick: (sponsor: ChannelSponsor) => void }) {
-    return <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex min-w-0 shrink-0 items-center justify-between gap-4">
-            <h2 className="m-0 shrink-0 text-sm font-semibold">赞助商渠道</h2>
-            <p className="m-0 min-w-0 truncate text-right text-xs text-(--channel-secondary)">选择后自动填写渠道名称和服务地址；也可在上方手动填写地址，填写 API Key 后拉取模型列表。</p>
-        </div>
-        <div className="thin-scrollbar mt-4 grid min-h-0 flex-1 content-start gap-3 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2">
-            {channelSponsors.map((sponsor) => {
-                return <div key={sponsor.id} className="flex min-w-0 items-center rounded-xl border border-(--channel-line) transition-colors hover:bg-(--settings-hover)">
-                    <button type="button" onClick={() => onPick(sponsor)} className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
-                        <span className="flex h-10 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg px-2 dark:bg-stone-200"><img src={sponsor.logo} alt="" fetchPriority="high" className="h-7 max-w-full object-contain" /></span>
-                        <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-semibold">{sponsor.name}</span>
-                            <span className="mt-0.5 block truncate text-xs text-(--channel-secondary)">{sponsorHost(sponsor.baseUrl)} · {sponsor.description}</span>
-                        </span>
-                    </button>
-                    <div className="mr-3 flex shrink-0 items-center gap-2">
-                        <Button type="button" variant="outline" size="xs" aria-label={`打开 ${sponsor.name} 官网`} title={`打开 ${sponsor.name} 官网`}
-                            onClick={() => window.open(sponsor.website, "_blank", "noopener,noreferrer")}>
-                            <ExternalLink aria-hidden className="size-3" />官网
-                        </Button>
-                        <Button type="button" size="xs" onClick={() => onPick(sponsor)}>使用</Button>
-                    </div>
-                </div>;
-            })}
+    // 赞助商渠道默认收起（Liu 定调），展开状态记住；常用渠道保持常显。
+    const [open, setOpen] = useState(() => {
+        try { return localStorage.getItem("everboard:sponsor-channels-open") === "1"; } catch { return false; }
+    });
+    const toggle = () => setOpen((v) => {
+        try { localStorage.setItem("everboard:sponsor-channels-open", v ? "0" : "1"); } catch { /* 偏好不可写只影响下次 */ }
+        return !v;
+    });
+    return <div className={open ? "flex min-h-0 flex-1 flex-col" : "shrink-0"}>
+        <button type="button" aria-expanded={open} onClick={toggle}
+            className="flex w-full min-w-0 shrink-0 cursor-pointer items-center justify-between gap-4 text-left">
+            <span className="flex shrink-0 items-center gap-1.5">
+                <ChevronDown aria-hidden className={`size-4 text-(--channel-secondary) transition-transform duration-200 ease-out ${open ? "" : "-rotate-90"}`} />
+                <span className="text-sm font-semibold">赞助商渠道</span>
+                <span className="text-xs text-(--channel-secondary)">{channelSponsors.length} 个</span>
+            </span>
+            <span className="min-w-0 truncate text-right text-xs text-(--channel-secondary)">
+                {open ? "选择后自动填写渠道名称和服务地址；填写 API Key 后拉取模型列表。" : "点开展示"}</span>
+        </button>
+        <div className="grid transition-[grid-template-rows] duration-200 ease-out"
+            style={{ gridTemplateRows: open ? "1fr" : "0fr" }} aria-hidden={!open}>
+            <div className="min-h-0 overflow-hidden">
+                <div className="thin-scrollbar mt-4 grid max-h-[46vh] content-start gap-3 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-2">
+                    {channelSponsors.map((sponsor) => {
+                        return <div key={sponsor.id} className="flex min-w-0 items-center rounded-xl border border-(--channel-line) transition-colors hover:bg-(--settings-hover)">
+                            <button type="button" tabIndex={open ? 0 : -1} onClick={() => onPick(sponsor)} className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left">
+                                <span className="flex h-10 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg px-2 dark:bg-stone-200"><img src={sponsor.logo} alt="" fetchPriority="high" className="h-7 max-w-full object-contain" /></span>
+                                <span className="min-w-0 flex-1">
+                                    <span className="block truncate text-sm font-semibold">{sponsor.name}</span>
+                                    <span className="mt-0.5 block truncate text-xs text-(--channel-secondary)">{sponsorHost(sponsor.baseUrl)} · {sponsor.description}</span>
+                                </span>
+                            </button>
+                            <div className="mr-3 flex shrink-0 items-center gap-2">
+                                <Button type="button" variant="outline" size="xs" tabIndex={open ? 0 : -1} aria-label={`打开 ${sponsor.name} 官网`} title={`打开 ${sponsor.name} 官网`}
+                                    onClick={() => window.open(sponsor.website, "_blank", "noopener,noreferrer")}>
+                                    <ExternalLink aria-hidden className="size-3" />官网
+                                </Button>
+                                <Button type="button" size="xs" tabIndex={open ? 0 : -1} onClick={() => onPick(sponsor)}>使用</Button>
+                            </div>
+                        </div>;
+                    })}
+                </div>
+            </div>
         </div>
     </div>;
 }

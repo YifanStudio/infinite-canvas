@@ -6,6 +6,7 @@ import { AgentBeam } from "@workbench/components/agent/agent-beam";
 import { storage } from "@workbench/services/storage/runtime";
 import { useCopyText } from "@workbench/hooks/use-copy-text";
 import { useCanvasMcpStore } from "@workbench/stores/use-canvas-mcp-store";
+import { ConfigMuseContacts } from "./config-muse-contacts";
 import "./config-network.css";
 
 const agentCommand = "npx -y @basketikun/infinite-canvas@latest serve";
@@ -30,6 +31,8 @@ export function ConfigExternalAgent() {
                 <Button type="button" variant="ghost" size="xs" className="settings-command-copy" title="复制启动命令" aria-label="复制启动命令" onClick={() => void copyText(agentCommand, "启动命令已复制")}><Copy aria-hidden className="size-3.5" /></Button>
             </div>
             <p className="text-muted-foreground">需要本机安装 Node.js 22 或更高版本。本地版的作品保存在本机目录，与当前浏览器里的作品分开。</p>
+            <hr className="border-border" />
+            <ConfigMuseContacts />
         </div>
     );
     return (
@@ -55,6 +58,8 @@ export function ConfigExternalAgent() {
                 <pre className="whitespace-pre-wrap break-all text-xs leading-5">{mcpConfig}</pre>
                 <p className="text-muted-foreground">需要本机安装 Node.js 22 或更高版本。源码开发时，也可使用启动终端输出的配置。</p>
             </section>
+            <hr className="border-border" />
+            <ConfigMuseContacts />
         </div>
     );
 }

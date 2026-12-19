@@ -35,9 +35,17 @@ export function createBrowserPlugins(): PluginAdapter {
     };
     const config = async () => (await collection.getItem<PluginRegistryConfig>("config")) ?? { registry: DEFAULT_PLUGIN_REGISTRY };
     const fetchResource = async (url: string, signal?: AbortSignal) => {
-        const response = await fetch(network.url(url), { signal });
-        if (!response.ok) throw new PluginError("PLUGIN_DOWNLOAD_FAILED");
-        return response;
+        // 单源 15 秒超时，双源回退在 shared 层；错误区分网络失败/地址无效。
+        const timeout = AbortSignal.timeout(15000);
+        try {
+            const response = await fetch(network.url(url), { signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+            if (response.status >= 400 && response.status < 500) throw new PluginError("PLUGIN_REGISTRY_INVALID");
+            if (!response.ok) throw new PluginError("PLUGIN_NETWORK_FAILED");
+            return response;
+        } catch (error) {
+            if (error instanceof PluginError || signal?.aborted) throw error;
+            throw new PluginError("PLUGIN_NETWORK_FAILED", { cause: error });
+        }
     };
     const readArchive = async (bytes: Uint8Array, signal?: AbortSignal) => {
         signal?.throwIfAborted();

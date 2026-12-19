@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { maxSatisfying, satisfies } from "semver";
 
-export const DEFAULT_PLUGIN_REGISTRY = "https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json";
+// 默认下载源走 jsDelivr 镜像（raw.githubusercontent.com 国内直连不稳定），失败自动回退 raw 原地址。
+export const DEFAULT_PLUGIN_REGISTRY = "https://cdn.jsdelivr.net/gh/basketikun/infinite-canvas@plugins-dist-v1/index.json";
 /** 宿主提供的插件 API 版本；插件版本声明的 pluginApi 必须与之相等才可安装。 */
 export const PLUGIN_API_VERSION = 3;
 export const PLUGIN_PACKAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -106,6 +107,8 @@ export const pluginErrorMessages = {
     PLUGIN_INVALID: "这个软件包不是可用的画布插件，请检查包名和版本。",
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
+    PLUGIN_NETWORK_FAILED: "插件下载源连接失败（网络或代理问题），已尝试镜像与原地址，请检查网络/代理后重试。",
+    PLUGIN_REGISTRY_INVALID: "插件下载源地址无效或返回内容不对，请检查设置里的下载源地址。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
     PLUGIN_PACKAGE_TOO_LARGE: "插件包超过 30 MB，请精简素材后重试。",
     PLUGIN_PACKAGE_INVALID: "无法读取插件包，请确认上传的是 pnpm pack 生成的 .tgz 文件。",
@@ -218,10 +221,35 @@ export function readPluginArchive(files: Map<string, Uint8Array>) {
 
 type FetchResource = (url: string, signal?: AbortSignal) => Promise<Response>;
 
+/** GitHub 资源的双源地址：jsDelivr 镜像优先，raw 原地址回退；非 GitHub 地址只试本身。 */
+export function pluginResourceUrls(url: string): string[] {
+    const raw = url.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (raw) return [`https://cdn.jsdelivr.net/gh/${raw[1]}/${raw[2]}@${raw[3]}/${raw[4]}`, url];
+    const mirror = url.match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^@/]+)@([^/]+)\/(.+)$/);
+    if (mirror) return [url, `https://raw.githubusercontent.com/${mirror[1]}/${mirror[2]}/${mirror[3]}/${mirror[4]}`];
+    return [url];
+}
+
+/** 逐源尝试下载：单源失败切下一源；全失败时按最后一源错误区分网络失败/地址无效。 */
+async function fetchWithMirrors(fetchResource: FetchResource, url: string, signal?: AbortSignal) {
+    let lastError: unknown;
+    for (const candidate of pluginResourceUrls(url)) {
+        try { return await fetchResource(candidate, signal); }
+        catch (error) {
+            if (signal?.aborted) throw error;
+            lastError = error;
+        }
+    }
+    throw lastError instanceof PluginError ? lastError : new PluginError("PLUGIN_NETWORK_FAILED", { cause: lastError });
+}
+
 /** 读取下载源 index.json；图标路径转为完整地址。 */
 export async function fetchPluginIndex(fetchResource: FetchResource, registry: string, signal?: AbortSignal) {
-    const result = pluginIndexSchema.safeParse(await (await fetchResource(registry, signal)).json());
-    if (!result.success) throw new PluginError("PLUGIN_DOWNLOAD_FAILED", { cause: result.error });
+    let parsed: unknown;
+    try { parsed = await (await fetchWithMirrors(fetchResource, registry, signal)).json(); }
+    catch (error) { throw error instanceof PluginError ? error : new PluginError("PLUGIN_REGISTRY_INVALID", { cause: error }); }
+    const result = pluginIndexSchema.safeParse(parsed);
+    if (!result.success) throw new PluginError("PLUGIN_REGISTRY_INVALID", { cause: result.error });
     return { ...result.data, plugins: result.data.plugins.map((entry) => ({ ...entry, icon: entry.icon && new URL(entry.icon, registry).href })) };
 }
 
@@ -241,7 +269,7 @@ export async function fetchPluginTarball(fetchResource: FetchResource, registry:
     const version = selectPluginVersion(entry, request.version, request.host);
     if (!version) throw new PluginError("PLUGIN_INCOMPATIBLE");
     const selected = entry.versions[version];
-    const bytes = new Uint8Array(await (await fetchResource(new URL(selected.tarball, registry).href, signal)).arrayBuffer());
+    const bytes = new Uint8Array(await (await fetchWithMirrors(fetchResource, new URL(selected.tarball, registry).href, signal)).arrayBuffer());
     if (bytes.byteLength > PLUGIN_PACKAGE_MAX_BYTES) throw new PluginError("PLUGIN_PACKAGE_TOO_LARGE");
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-512", bytes));
     if (selected.integrity !== `sha512-${btoa(String.fromCharCode(...digest))}`) throw new PluginError("PLUGIN_INVALID");

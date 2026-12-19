@@ -15,7 +15,7 @@
 .evercut-root button { background: var(--evercut-card); color: var(--evercut-fg); border: 1px solid var(--evercut-border); border-radius: 6px; padding: 5px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font: inherit; font-size: 13px; }
 .evercut-root button:hover { background: var(--evercut-secondary); }
 .evercut-root button:active { transform: scale(.97); }
-.evercut-root button.evercut-primary { background: var(--evercut-fg); color: #1A1A1A; border-color: transparent; font-weight: 600; }
+.evercut-root button.evercut-primary { background: var(--evercut-fg); color: var(--evercut-on-primary,#1A1A1A); border-color: transparent; font-weight: 600; }
 .evercut-root button.evercut-on { border-color: var(--evercut-gold); color: var(--evercut-gold); }
 .evercut-root input, .evercut-root select, .evercut-root textarea { background: var(--evercut-bg); color: var(--evercut-fg); border: 1px solid var(--evercut-border); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; }
 .evercut-topbar { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--evercut-panel); border-bottom: 1px solid var(--evercut-border); }
@@ -62,11 +62,11 @@
 .evercut-timeline-inner { position: relative; padding-bottom: 10px; }
 .evercut-ruler { height: 24px; margin-left: 92px; position: relative; cursor: ew-resize; touch-action: none; border-bottom: 1px solid var(--evercut-border); }
 .evercut-ruler span { position: absolute; top: 4px; font-size: 11px; color: var(--evercut-weak); border-left: 1px solid var(--evercut-border); padding-left: 4px; font-variant-numeric: tabular-nums; }
-.evercut-track-row { display: flex; height: 44px; border-bottom: 1px solid rgba(255,255,255,.05); }
+.evercut-track-row { display: flex; height: 44px; border-bottom: 1px solid var(--evercut-soft,rgba(255,255,255,.05)); }
 .evercut-track-head { width: 92px; flex: none; display: flex; align-items: center; gap: 3px; padding: 0 8px; font-size: 12px; color: var(--evercut-muted); background: var(--evercut-panel); position: sticky; left: 0; z-index: 3; }
 .evercut-track-head button { padding: 2px; border: none; background: transparent; color: var(--evercut-weak); }
 .evercut-track-lane { position: relative; flex: 1; }
-.evercut-clip { position: absolute; top: 5px; height: 34px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); cursor: grab; overflow: hidden; user-select: none; touch-action: none; }
+.evercut-clip { color:#fff; position: absolute; top: 5px; height: 34px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); cursor: grab; overflow: hidden; user-select: none; touch-action: none; }
 .evercut-clip:hover { border-color: rgba(255,255,255,.45); }
 .evercut-clip.evercut-selected { border: 2px solid var(--evercut-gold); }
 .evercut-clip-label { position: absolute; left: 8px; top: 7px; right: 34px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
@@ -95,7 +95,7 @@
 .evercut-kf-list, .evercut-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .evercut-kf-list button, .evercut-preset-row button { padding: 3px 8px; font-size: 12px; }
 .evercut-row input[type="range"] { flex: 1; min-width: 0; }
-.evercut-progress{height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0}
+.evercut-progress{height:8px;border-radius:4px;background:var(--evercut-progress,rgba(255,255,255,.12));overflow:hidden;margin:8px 0}
 .evercut-progress>div{height:100%;background:#E8A33D;transition:width .3s ease}
 .evercut-download{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .evercut-drama{width:320px;flex:none;border-left:1px solid var(--evercut-border)}
@@ -115,3 +115,13 @@
 .evercut-continuity figure{margin:0}
 .evercut-continuity img{width:100%;border-radius:8px;background:#000;display:block}
 .evercut-continuity figcaption{text-align:center;color:var(--evercut-muted);font-size:12px;margin-top:5px}
+
+/* 主题跟随宿主：宿主在 <html> 切 .dark 类，实时生效。深色为定版原样；
+   浅色覆盖变量，底/面/字跟宿主语义变量走，灯笼金加深保对比度。
+   预览舞台与字幕保持黑底白字（视频画面本身，不随主题）。 */
+:root:not(.dark) .evercut-root{
+  --evercut-bg:var(--background,#FAFAF8);--evercut-panel:var(--sidebar,#F4F4F2);
+  --evercut-card:var(--card,#FFFFFF);--evercut-secondary:#E7E7E3;
+  --evercut-fg:var(--foreground,#1C1C1A);--evercut-muted:#595954;--evercut-weak:#6E6E68;
+  --evercut-border:var(--border,rgba(0,0,0,.12));--evercut-gold:#96600A;
+  --evercut-on-primary:#FFFFFF;--evercut-soft:rgba(0,0,0,.07);--evercut-progress:rgba(0,0,0,.14)}
