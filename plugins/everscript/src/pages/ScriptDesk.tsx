@@ -1182,8 +1182,10 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <div key={g.cat}><div className="es-tp-cat">{g.cat}{g.note && <span> · {g.note}</span>}</div>
                                     {g.items.filter((it) => !skillQuery || `${it.name}${it.desc}${it.id}`.includes(skillQuery)).map((it) => (
                                         <button key={it.id} className={`es-tp-item${selSkill?.id === it.id ? " es-on" : ""}`}
+                                            aria-pressed={selSkill?.id === it.id}
                                             onClick={() => { setSelSkill({ ...it, cat: g.cat }); setToolPanel(null); }}>
-                                            <b>{it.name}</b><small>{it.desc}</small></button>
+                                            <span className="es-tp-main"><b>{it.name}</b><small>{it.desc}</small></span>
+                                            {selSkill?.id === it.id && <Check size={15} className="es-tp-check" />}</button>
                                     ))}</div>
                             ))}
                         </div>
@@ -1201,8 +1203,10 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         : modelList.length === 0 ? <p className="es-empty">{modelErr || "这类模型还没配置，去设置 → 渠道填 Key 并拉取模型列表。"}</p>
                         : <div className="es-tp-list">{modelList.map((m) => (
                             <button key={m.value} className={`es-tp-item${modelSel[modelCap] === m.value ? " es-on" : ""}`}
+                                aria-pressed={modelSel[modelCap] === m.value}
                                 onClick={() => pickModel(m.value)}>
-                                <b>{m.label}</b><small>{modelSel[modelCap] === m.value ? "当前选用" : "点选为当前模型"}</small></button>
+                                <span className="es-tp-main"><b>{m.label}</b><small>{modelSel[modelCap] === m.value ? "当前选用" : "点选为当前模型"}</small></span>
+                                {modelSel[modelCap] === m.value && <Check size={15} className="es-tp-check" />}</button>
                         ))}</div>}
                         {(modelCap === "image" || modelCap === "video") && <div className="es-tp-params">
                             <span>画面比例</span>

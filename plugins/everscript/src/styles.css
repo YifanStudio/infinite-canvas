@@ -376,8 +376,8 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-ov-new span{font-size:12.5px}
 .es-ov-new:hover{border-color:var(--es-gold);color:var(--es-gold)}
 .es-starters{padding:26px 4px 8px;display:flex;flex-direction:column;gap:10px}
-.es-starters h3{font-size:19px;font-weight:650;text-align:center;margin:0}
-.es-starters>p{color:var(--es-muted);font-size:12.5px;text-align:center;margin:0 0 10px}
+.es-starters h3{font-size:19px;font-weight:650;text-align:left;margin:0}
+.es-starters>p{color:var(--es-muted);font-size:12.5px;text-align:left;margin:0 0 10px}
 .es-starter{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;background:var(--es-card2);border:1px solid var(--es-border);border-radius:14px;padding:15px 16px;white-space:normal;transition:border-color 160ms,transform 160ms cubic-bezier(.22,1,.36,1)}
 .es-starter:hover{border-color:rgba(232,163,61,.55)}
 .es-starter:active{transform:scale(.98)}
@@ -397,13 +397,17 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-tp-search input{flex:1;border-radius:9px}
 .es-tp-cats{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
 .es-tp-cats button{border-radius:999px;padding:6px 14px;font-size:12.5px;color:var(--es-muted)}
-.es-tp-cat{font-size:12px;color:var(--es-weak);letter-spacing:.06em;margin:12px 2px 6px}
+.es-tp-cat{font-size:12px;color:var(--es-weak);letter-spacing:.06em;margin:12px 2px 6px;text-align:left}
 .es-tp-cat span{color:var(--es-gold);letter-spacing:0}
-.es-tp-item{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;border:none!important;border-radius:11px;padding:10px 12px;white-space:normal}
-.es-tp-item:hover{background:var(--es-hover)}
-.es-tp-item.es-on{background:var(--es-card);box-shadow:inset 0 0 0 1px rgba(232,163,61,.55)}
-.es-tp-item b{font-size:13.5px}
-.es-tp-item small{color:var(--es-muted);font-size:12px;line-height:1.55}
+/* 列表行必须压过 .everscript-root button 的 align-items:center，否则标题/说明居中 */
+.everscript-root .es-tp-item{display:flex;flex-direction:row;align-items:flex-start;justify-content:flex-start;gap:10px;width:100%;text-align:left;border:none!important;border-radius:11px;padding:10px 12px;white-space:normal}
+.everscript-root .es-tp-item:hover{background:var(--es-hover)}
+.everscript-root .es-tp-item:active{transform:scale(.99)}
+.everscript-root .es-tp-item.es-on{background:var(--es-card);box-shadow:inset 0 0 0 1px rgba(232,163,61,.55)}
+.es-tp-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left}
+.es-tp-main b{font-size:13.5px;text-align:left}
+.es-tp-main small{color:var(--es-muted);font-size:12px;line-height:1.55;text-align:left}
+.es-tp-check{flex:none;color:var(--es-gold);margin-top:2px}
 .es-tp-params{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px;font-size:12.5px;color:var(--es-muted)}
 .es-tp-params button{border-radius:999px;padding:5px 12px;font-size:12px}
 .es-tp-params small{width:100%;color:var(--es-weak)}
