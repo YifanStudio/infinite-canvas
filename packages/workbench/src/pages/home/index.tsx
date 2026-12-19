@@ -117,16 +117,13 @@ export default function HomePage() {
     };
 
     return <main className="h-full overflow-y-auto bg-background bg-[radial-gradient(#e5e7eb_1px,transparent_1px)] [background-size:16px_16px] dark:bg-[radial-gradient(rgba(245,245,244,.16)_1px,transparent_1px)] text-foreground" onScroll={loadMorePrompts}>
-        <div className="mx-auto w-full max-w-6xl px-6 pb-16 pt-12 sm:pt-16">
+        <div className="mx-auto w-full max-w-6xl px-6 pb-16 pt-10 sm:pt-12">
             <header className="text-center">
                 <h1 className="text-balance text-4xl font-semibold tracking-tight sm:text-5xl">Everboard</h1>
-                <p className="mt-3 text-base text-muted-foreground">一个人 + AI，就是一支内容团队。</p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <div className="mt-5 flex items-center justify-center">
                     <Button type="button" onClick={() => navigate("/canvas")}>进入画布</Button>
-                    <Button type="button" variant="outline" onClick={() => navigate("/account-pool")}>添加账号</Button>
-                    <Button type="button" variant="outline" onClick={() => openConfigDialog(false, "builtin:channels")}>添加模型</Button>
                 </div>
-                <div className="relative mt-8 inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1" aria-label="首页模式">
+                <div className="relative mt-6 inline-flex items-center rounded-full border border-border bg-foreground/[0.03] p-1" aria-label="首页模式">
                     {(["create", "canvas"] as const).map((item) => <button key={item} type="button" aria-pressed={mode === item}
                         className={cn("relative h-9 min-w-32 rounded-full px-6 text-sm transition-colors", mode === item ? "font-medium text-background" : "text-muted-foreground hover:text-foreground")}
                         onClick={() => setMode(item)}>
