@@ -20,7 +20,7 @@
 .evercut-root button.evercut-primary { background: var(--evercut-fg); color: var(--evercut-on-primary,#1A1A1A); border-color: transparent; font-weight: 600; }
 .evercut-root button.evercut-on { border-color: var(--evercut-gold); color: var(--evercut-gold); }
 .evercut-root input, .evercut-root select, .evercut-root textarea { background: var(--evercut-bg); color: var(--evercut-fg); border: 1px solid var(--evercut-border); border-radius: 6px; padding: 5px 8px; font: inherit; font-size: 13px; }
-.evercut-topbar { height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--evercut-panel); border-bottom: 1px solid var(--evercut-border); }
+.evercut-topbar { position: relative; z-index: 45; height: 48px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px; background: var(--evercut-panel); border-bottom: 1px solid var(--evercut-border); }
 .evercut-brand { font-weight: 700; font-size: 16px; } .evercut-brand span { color: var(--evercut-gold); }
 .evercut-crumb { color: var(--evercut-muted); display: flex; align-items: center; gap: 6px; }
 .evercut-proj-name { border: none !important; background: transparent !important; color: var(--evercut-fg); font-weight: 600; width: 180px; }

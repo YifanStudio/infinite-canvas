@@ -1023,7 +1023,7 @@ function Editor({ ctx }: PluginPageProps) {
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
-                <div className="evercut-menu-wrap">
+                <div className="evercut-menu-wrap" onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false); }}>
                     <button className="evercut-menu-btn" aria-label="工作台菜单" aria-expanded={menuOpen}
                         onClick={() => setMenuOpen((o) => !o)}><Menu size={16} /></button>
                     {menuOpen && <>

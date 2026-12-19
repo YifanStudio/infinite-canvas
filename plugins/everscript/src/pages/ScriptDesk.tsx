@@ -614,7 +614,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
     return (
         <div className="everscript-root">
             <header className="es-topbar">
-                <div className="es-menu-wrap">
+                <div className="es-menu-wrap" onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false); }}>
                     <button className="es-menu-btn" aria-label="工作台菜单" aria-expanded={menuOpen}
                         onClick={() => setMenuOpen((o) => !o)}><Menu size={16} /></button>
                     {menuOpen && <>
