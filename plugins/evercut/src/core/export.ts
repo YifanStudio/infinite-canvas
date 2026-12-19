@@ -2,7 +2,7 @@
 // 写法依据 ffmpeg 技能：重编码裁切（不用 -c copy）、setpts+atempo 变速、
 // scale+pad 保画幅、yuv420p + faststart 保兼容、CRF 质量档。
 import type { Clip, Project } from './model';
-import { projectDurationFrames, validateProject } from './model';
+import { projectDurationFrames, validateProject, TEXT_TEMPLATES } from './model';
 import { colorOf, ffmpegColorChain, hasKeyframes, keyframeExpr, transformIsIdentity } from './effects';
 
 export interface ExportOptions {
@@ -138,7 +138,14 @@ export function buildExportCommand(p: Project, opts: ExportOptions): ExportComma
   subs.forEach((c, i) => {
     const start = c.startFrame / fps, end = (c.startFrame + c.durationFrames) / fps;
     const font = opts.fontFile ? `fontfile='${opts.fontFile.replace(/\\/g, '/').replace(/:/g, '\\:')}':` : '';
-    fc.push(`[${vLabel}]drawtext=${font}text='${escapeDrawtext(c.text!)}':fontsize=${Math.round(st.fontSize * fontScale)}:fontcolor=${st.color}:borderw=${Math.max(1, Math.round(st.outline * fontScale))}:bordercolor=black:x=(w-text_w)/2:y=h-${Math.round(st.bottomMargin * fontScale)}-text_h:enable='between(t,${f3(start)},${f3(end)})'[vsub${i}]`);
+    const tpl = TEXT_TEMPLATES[c.textStyle?.template ?? 'subtitle'];
+    const fs = Math.round(st.fontSize * fontScale * tpl.fontScale);
+    const xExpr = tpl.xRatio === 0.5 ? '(w-text_w)/2' : tpl.xRatio > 0.5 ? `w-text_w-${Math.round(24 * fontScale)}` : `${Math.round(24 * fontScale)}`;
+    const yExpr = c.textStyle && c.textStyle.template !== 'subtitle'
+      ? `${Math.round(H * tpl.yRatio)}-text_h/2`
+      : `h-${Math.round(st.bottomMargin * fontScale)}-text_h`;
+    const box = tpl.box ? `:box=1:boxcolor=black@0.45:boxborderw=${Math.max(4, Math.round(10 * fontScale))}` : '';
+    fc.push(`[${vLabel}]drawtext=${font}text='${escapeDrawtext(c.text!)}':fontsize=${fs}:fontcolor=${c.textStyle ? tpl.color : st.color}:borderw=${Math.max(1, Math.round(st.outline * fontScale))}:bordercolor=black${box}:x=${xExpr}:y=${yExpr}:enable='between(t,${f3(start)},${f3(end)})'[vsub${i}]`);
     vLabel = `vsub${i}`;
   });
 

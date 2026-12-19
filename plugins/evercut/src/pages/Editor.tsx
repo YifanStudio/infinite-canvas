@@ -4,11 +4,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Captions, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
-    Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff, Diamond, Palette, X,
+    Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff, Diamond, Palette, X, Clapperboard, AlertTriangle, CheckCircle2, ListChecks,
 } from "lucide-react";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
-import type { Asset, Clip, ColorGrade, Project, ProbedInfo, Transform } from "../core/model";
-import { NEUTRAL_COLOR } from "../core/model";
+import type { Asset, Clip, ColorGrade, Project, ProbedInfo, StoryboardShot, TextTemplate, Transform } from "../core/model";
+import { NEUTRAL_COLOR, TEXT_TEMPLATES } from "../core/model";
 import { COLOR_PRESETS, colorOf, cssFilter, defaultTransform, transformAt } from "../core/effects";
 import { createProject, importManifest, projectDurationFrames, uid, validateProject } from "../core/model";
 import { appendClip, deleteClip, moveClip, splitClip, trimClip } from "../core/timeline";
@@ -142,6 +142,12 @@ function Editor({ ctx }: PluginPageProps) {
     const [exportLoudness, setExportLoudness] = useState(true);
     const [exportDuck, setExportDuck] = useState(true);
     const [renderHealth, setRenderHealth] = useState<{ ffmpeg: boolean; nvenc: boolean } | null>(null);
+    // AI 短剧专属层（1.3.0）
+    const [dramaOpen, setDramaOpen] = useState(false);
+    const [shotForm, setShotForm] = useState({ no: "", durationSec: "4", dialogue: "", shotSize: "" });
+    const [defectNote, setDefectNote] = useState("");
+    const [continuity, setContinuity] = useState<{ pair: number; tail: string; head: string; checked: Record<number, boolean> } | null>(null);
+    const storyboardInputRef = useRef<HTMLInputElement>(null);
     useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(t); }, [notice]);
     const [canvasNodes, setCanvasNodes] = useState<PendingNode[]>([]);
     const [canvasHint, setCanvasHint] = useState("");
@@ -637,6 +643,147 @@ function Editor({ ctx }: PluginPageProps) {
         setNotice("已加入叠加轨（画中画）：在预览区拖动定位、拖右下角缩放");
     };
 
+    // ---- AI 短剧专属层：分镜对照 / 可用区间与瑕疵 / 字卡模板 / 发布质检 ----
+    const storyboard = project.storyboard ?? [];
+    const shotActual = (shot: StoryboardShot) =>
+        project.clips.filter((c) => c.shotId === shot.id).reduce((m, c) => m + c.durationFrames, 0) / fps;
+    const importStoryboard = async (file: File) => {
+        try {
+            const raw = JSON.parse(await file.text());
+            const rows: unknown[] = Array.isArray(raw) ? raw : raw.shots ?? raw.storyboard ?? [];
+            const shots: StoryboardShot[] = rows.map((r, i) => {
+                const o = r as Record<string, unknown>;
+                return {
+                    id: String(o.id ?? uid("shot")),
+                    no: String(o.no ?? o.shot ?? o["镜号"] ?? i + 1),
+                    durationSec: Number(o.durationSec ?? o.duration ?? o["时长"] ?? 4) || 4,
+                    dialogue: o.dialogue ? String(o.dialogue) : o["台词"] ? String(o["台词"]) : undefined,
+                    shotSize: o.shotSize ? String(o.shotSize) : o["景别"] ? String(o["景别"]) : undefined,
+                    note: o.note ? String(o.note) : undefined,
+                };
+            });
+            if (!shots.length) throw new Error("分镜表为空（需 JSON 数组：no/durationSec/dialogue/shotSize）");
+            commit({ ...projectRef.current, storyboard: shots });
+            setNotice(`已导入分镜表 ${shots.length} 镜，计划总时长 ${shots.reduce((m, x) => m + x.durationSec, 0).toFixed(1)}s`);
+        } catch (err) { setNotice(`分镜表导入失败：${err instanceof Error ? err.message : String(err)}`); }
+    };
+    const addShot = () => {
+        const shot: StoryboardShot = { id: uid("shot"), no: shotForm.no || String(storyboard.length + 1),
+            durationSec: Number(shotForm.durationSec) || 4, dialogue: shotForm.dialogue || undefined, shotSize: shotForm.shotSize || undefined };
+        commit({ ...projectRef.current, storyboard: [...storyboard, shot] });
+        setShotForm({ no: "", durationSec: "4", dialogue: "", shotSize: "" });
+    };
+    /** 一键粗剪：视频素材按素材库顺序对分镜逐镜上主轨，按计划时长裁切，可用区间入点优先。 */
+    const roughCut = () => {
+        const p = projectRef.current;
+        const shots = p.storyboard ?? [];
+        const videos = p.assets.filter((a) => a.kind === "video");
+        if (!shots.length || !videos.length) { setNotice("一键粗剪需要先有分镜表和视频素材"); return; }
+        let cursor = 0;
+        const clips: Clip[] = p.clips.filter((c) => c.trackId !== "track_main");
+        shots.forEach((shot, i) => {
+            const asset = videos[Math.min(i, videos.length - 1)];
+            const inFrame = asset.usableRange?.inFrame ?? 0;
+            const avail = Math.max(1, (asset.usableRange?.outFrame ?? asset.durationFrames) - inFrame);
+            const dur = Math.max(1, Math.min(Math.round(shot.durationSec * fps), avail));
+            clips.push({ id: uid("clip"), assetId: asset.id, trackId: "track_main", startFrame: cursor,
+                durationFrames: dur, sourceInFrame: inFrame, speed: 1, volumeDb: 0,
+                fadeInFrames: 0, fadeOutFrames: 0, transitionIn: null, shotId: shot.id });
+            cursor += dur;
+        });
+        commit({ ...p, clips });
+        setPlayhead(0);
+        setNotice(`已按分镜粗剪 ${shots.length} 镜，总时长 ${(cursor / fps).toFixed(1)}s（主轨原有片段已替换，Ctrl+Z 可撤销）`);
+    };
+    const selSourceFrame = selClip ? selClip.sourceInFrame + Math.round((playhead - selClip.startFrame) * selClip.speed) : 0;
+    const patchAsset = (id: string, patch: Partial<Asset>) =>
+        commit({ ...projectRef.current, assets: projectRef.current.assets.map((a) => a.id === id ? { ...a, ...patch } : a) });
+    const setUsable = (edge: "in" | "out") => {
+        if (!selAsset) return;
+        const cur = selAsset.usableRange ?? { inFrame: 0, outFrame: selAsset.durationFrames };
+        const next = edge === "in" ? { ...cur, inFrame: Math.min(selSourceFrame, cur.outFrame - 1) }
+            : { ...cur, outFrame: Math.max(selSourceFrame, cur.inFrame + 1) };
+        patchAsset(selAsset.id, { usableRange: next });
+        setNotice(`可用区间 ${fmtTime(next.inFrame, fps)} – ${fmtTime(next.outFrame, fps)}`);
+    };
+    const addDefect = () => {
+        if (!selAsset) return;
+        patchAsset(selAsset.id, { defects: [...(selAsset.defects ?? []),
+            { id: uid("defect"), frame: selSourceFrame, note: defectNote || "瑕疵" }] });
+        setDefectNote("");
+        setNotice(`已在素材 ${fmtTime(selSourceFrame, fps)} 标瑕疵`);
+    };
+    const clipDefects = (clip: Clip) => {
+        const asset = clip.assetId ? project.assets.find((a) => a.id === clip.assetId) : null;
+        if (!asset?.defects?.length) return [];
+        const end = clip.sourceInFrame + clip.durationFrames * clip.speed;
+        return asset.defects.filter((d) => d.frame >= clip.sourceInFrame && d.frame <= end);
+    };
+    const addTextTemplate = (template: TextTemplate) => {
+        const tpl = TEXT_TEMPLATES[template];
+        const dur = template === "ai-badge" ? Math.max(total, 3 * fps) : template === "title" || template === "endcard" ? 3 * fps : 2 * fps;
+        const clip: Clip = { id: uid("clip"), assetId: null, trackId: "track_subtitle",
+            startFrame: template === "ai-badge" ? 0 : Math.round(playhead), durationFrames: dur,
+            sourceInFrame: 0, speed: 1, volumeDb: 0, fadeInFrames: 0, fadeOutFrames: 0,
+            text: tpl.sample, textStyle: { template } };
+        patchClips([...projectRef.current.clips, clip]);
+        setSelected(clip.id);
+        setNotice(`已加${tpl.label}到字幕轨，选中后在属性里改文字`);
+    };
+    /** 发布质检：逐项通过/警告（响度目标、安全区、黑边空档、缺失素材、时长对账、瑕疵入镜）。 */
+    const qcItems = useMemo(() => {
+        const items: { ok: boolean; label: string }[] = [];
+        items.push({ ok: exportLoudness, label: exportLoudness ? "响度：导出标准化 -14 LUFS" : "响度：未开标准化，成片响度不可控" });
+        const portrait = project.settings.height > project.settings.width;
+        const subOk = !portrait || (project.subtitleStyle.bottomMargin >= 140 && project.subtitleStyle.fontSize <= 56);
+        items.push({ ok: subOk, label: subOk ? "字幕安全区：距底/字号在抖音安全区内" : `字幕安全区：距底 ${project.subtitleStyle.bottomMargin} 或字号 ${project.subtitleStyle.fontSize} 可能被底部 UI 遮挡` });
+        const main = project.clips.filter((c) => c.trackId === "track_main").sort((a, b) => a.startFrame - b.startFrame);
+        let gap = main.length && main[0].startFrame > 0 ? main[0].startFrame : 0;
+        for (let i = 1; i < main.length; i++) gap = Math.max(gap, main[i].startFrame - (main[i - 1].startFrame + main[i - 1].durationFrames));
+        items.push({ ok: gap <= 0, label: gap <= 0 ? "黑边/空档：主轨无空档" : `黑边/空档：主轨有 ${(gap / fps).toFixed(2)}s 空档（导出为黑场）` });
+        const missing = project.assets.filter((a) => project.clips.some((c) => c.assetId === a.id) && !urls[a.id]);
+        items.push({ ok: !missing.length, label: missing.length ? `缺失素材：${missing.map((a) => a.name).join("、")} 未关联` : "缺失素材：全部已关联" });
+        const plan = storyboard.reduce((m, x) => m + x.durationSec, 0);
+        items.push({ ok: !plan || Math.abs(total / fps - plan) <= Math.max(1, plan * 0.1),
+            label: plan ? `总时长：实际 ${(total / fps).toFixed(1)}s / 分镜计划 ${plan.toFixed(1)}s` : `总时长：${(total / fps).toFixed(1)}s（无分镜表，未对账）` });
+        const badDefects = project.clips.flatMap((c) => clipDefects(c));
+        items.push({ ok: !badDefects.length, label: badDefects.length ? `瑕疵入镜：${badDefects.length} 处（${badDefects.map((d) => d.note).join("、")}）` : "瑕疵入镜：无" });
+        const missingShots = storyboard.filter((x) => shotActual(x) === 0);
+        if (storyboard.length) items.push({ ok: !missingShots.length,
+            label: missingShots.length ? `缺镜：镜 ${missingShots.map((x) => x.no).join("、")} 未上轨` : "缺镜：分镜全部上轨" });
+        return items;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [project, urls, total, fps, exportLoudness]);
+    /** 连续性检查：相邻主轨片段尾帧/头帧抽帧并排，人工确认（不做 AI 判定）。 */
+    const captureFrame = (url: string, sec: number): Promise<string> => new Promise((resolve) => {
+        const v = document.createElement("video");
+        v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+        const done = () => {
+            const cv = document.createElement("canvas");
+            cv.width = 360; cv.height = Math.max(1, Math.round(360 * (v.videoHeight || 640) / (v.videoWidth || 360)));
+            cv.getContext("2d")?.drawImage(v, 0, 0, cv.width, cv.height);
+            resolve(cv.toDataURL("image/jpeg", 0.8));
+        };
+        v.onloadedmetadata = () => { v.currentTime = Math.min(sec, Math.max(0, v.duration - 0.05)); };
+        v.onseeked = done;
+        v.onerror = () => resolve("");
+        setTimeout(() => resolve(""), 6000);
+    });
+    const openContinuity = async (pair: number, checked: Record<number, boolean>) => {
+        const main = projectRef.current.clips.filter((c) => c.trackId === "track_main").sort((a, b) => a.startFrame - b.startFrame);
+        if (main.length < 2) { setNotice("连续性检查需要主轨至少 2 个片段"); return; }
+        const i = Math.max(0, Math.min(pair, main.length - 2));
+        const a = main[i], b = main[i + 1];
+        const urlA = a.assetId ? urlsRef.current[a.assetId] : undefined;
+        const urlB = b.assetId ? urlsRef.current[b.assetId] : undefined;
+        if (!urlA || !urlB) { setNotice("相邻片段有素材未关联，先重新关联再查连续性"); return; }
+        const [tail, head] = await Promise.all([
+            captureFrame(urlA, (a.sourceInFrame + a.durationFrames * a.speed) / fps - 0.04),
+            captureFrame(urlB, b.sourceInFrame / fps + 0.04),
+        ]);
+        setContinuity({ pair: i, tail, head, checked });
+    };
+
     // 键盘只挂在编辑器根节点：焦点/事件在根内才生效，不劫持宿主快捷键。
     const onKeyDown = (e: React.KeyboardEvent) => {
         const target = e.target as HTMLElement;
@@ -663,7 +810,19 @@ function Editor({ ctx }: PluginPageProps) {
         };
         const up = () => {
             window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
-            if (dragRef.current) { undoStack.current.push(dragRef.current.orig); dragRef.current = null; }
+            if (dragRef.current) {
+                undoStack.current.push(dragRef.current.orig);
+                const clip = projectRef.current.clips.find((c) => c.id === dragRef.current!.clipId);
+                if (clip && dragRef.current.mode !== "move") {
+                    const asset = clip.assetId ? projectRef.current.assets.find((a) => a.id === clip.assetId) : null;
+                    const bad = clipDefects(clip);
+                    const end = clip.sourceInFrame + clip.durationFrames * clip.speed;
+                    const outUsable = asset?.usableRange && (clip.sourceInFrame < asset.usableRange.inFrame || end > asset.usableRange.outFrame);
+                    if (bad.length) setNotice(`注意：片段内含瑕疵点（${bad.map((d) => d.note).join("、")}），裁切已切进瑕疵区`);
+                    else if (outUsable) setNotice("注意：片段已超出素材可用区间");
+                }
+                dragRef.current = null;
+            }
         };
         window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     };
@@ -762,6 +921,8 @@ function Editor({ ctx }: PluginPageProps) {
                 onChange={(e) => { void relinkFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
             <input ref={lutInputRef} className="evercut-hidden-input" type="file" accept=".cube"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importLut(f); e.target.value = ""; }} />
+            <input ref={storyboardInputRef} className="evercut-hidden-input" type="file" accept=".json,application/json"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importStoryboard(f); e.target.value = ""; }} />
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
@@ -782,6 +943,7 @@ function Editor({ ctx }: PluginPageProps) {
                 <button title="撤销 Ctrl+Z" onClick={undo}><Undo2 size={16} /></button>
                 <button title="重做 Ctrl+Y" onClick={redo}><Redo2 size={16} /></button>
                 <button onClick={() => projectInputRef.current?.click()}><FolderOpen size={16} /> 导入工程</button>
+                <button className={dramaOpen ? "evercut-on" : ""} onClick={() => setDramaOpen((o) => !o)}><Clapperboard size={16} /> 短剧</button>
                 <button onClick={() => void persist(project, true)}><Save size={16} /> 保存</button>
                 <button className="evercut-primary" onClick={() => setExportOpen(true)}><Download size={16} /> 导出</button>
             </header>
@@ -820,6 +982,8 @@ function Editor({ ctx }: PluginPageProps) {
                                 <div className="evercut-asset-name">{a.name}</div>
                                 <div className={`evercut-asset-meta${urls[a.id] ? "" : " evercut-warn"}`}>
                                     {(a.durationFrames / fps).toFixed(1)}s{a.source ? " · 画布节点" : ""}{urls[a.id] ? "" : " · 需重新关联"}{proxyStatus[a.id] ? ` · ${proxyStatus[a.id]}` : ""}
+                                    {a.usableRange ? ` · 可用 ${(a.usableRange.inFrame / fps).toFixed(1)}–${(a.usableRange.outFrame / fps).toFixed(1)}s` : ""}
+                                    {a.defects?.length ? ` · 瑕疵 ${a.defects.length} 处` : ""}
                                 </div>
                                 {urls[a.id]
                                     ? <span className="evercut-row"><button className="evercut-mini" onClick={() => addToTimeline(a)}><Plus size={13} /> 上轨</button>
@@ -877,7 +1041,19 @@ function Editor({ ctx }: PluginPageProps) {
                             const url = asset ? urls[asset.id] : undefined;
                             return url ? <audio key={clip.id} data-mix-clip={clip.id} src={url} preload="auto" /> : null;
                         })}
-                        {activeSub?.text && <div className="evercut-subtitle-preview" style={{ fontSize: project.subtitleStyle.fontSize * 0.55 }}>{activeSub.text}</div>}
+                        {activeSub?.text && (() => {
+                            const tpl = TEXT_TEMPLATES[activeSub.textStyle?.template ?? "subtitle"];
+                            const isTpl = activeSub.textStyle && activeSub.textStyle.template !== "subtitle";
+                            return <div className="evercut-subtitle-preview" style={{
+                                fontSize: project.subtitleStyle.fontSize * 0.55 * tpl.fontScale,
+                                color: isTpl ? tpl.color : "#fff",
+                                ...(isTpl ? { bottom: "auto", top: `${tpl.yRatio * 100}%`, transform: "translateY(-50%)",
+                                    left: tpl.xRatio === 0.5 ? "6%" : tpl.xRatio > 0.5 ? "auto" : "4%",
+                                    right: tpl.xRatio === 0.5 ? "6%" : tpl.xRatio > 0.5 ? "4%" : "auto",
+                                    textAlign: tpl.xRatio === 0.5 ? "center" : tpl.xRatio > 0.5 ? "right" : "left",
+                                    ...(tpl.box ? { background: "rgba(0,0,0,.45)", padding: "2px 10px", borderRadius: 6 } : {}) } : {}),
+                            }}>{activeSub.text}</div>;
+                        })()}
                     </div>
                     <div className="evercut-transport">
                         <button onClick={() => setPlaying((p) => !p)}>{playing ? <Pause size={17} /> : <Play size={17} />}</button>
@@ -996,6 +1172,83 @@ function Editor({ ctx }: PluginPageProps) {
                                 onChange={(e) => setProject({ ...project, subtitleStyle: { ...project.subtitleStyle, bottomMargin: Number(e.target.value) } })} /></label>
                     </div>
                 </aside>
+                {dramaOpen && (
+                <aside className="evercut-panel evercut-drama">
+                    <div className="evercut-panel-head"><span><Clapperboard size={14} /> AI 短剧专属</span>
+                        <button onClick={() => setDramaOpen(false)}><X size={13} /></button></div>
+                    <div className="evercut-panel-head" style={{ marginTop: 4 }}>分镜对照</div>
+                    <span className="evercut-row">
+                        <button onClick={() => storyboardInputRef.current?.click()}><Upload size={13} /> 导入分镜表 JSON</button>
+                        <button onClick={roughCut}>一键粗剪</button>
+                    </span>
+                    <div className="evercut-shot-list">
+                        {storyboard.map((shot) => {
+                            const actual = shotActual(shot);
+                            const status = actual === 0 ? "缺镜" : actual > shot.durationSec + 0.5 ? "超时" : actual < shot.durationSec - 0.5 ? "偏短" : "正常";
+                            return (
+                                <div key={shot.id} className="evercut-shot-row">
+                                    <button className="evercut-shot-main" title={shot.dialogue ?? ""}
+                                        onClick={() => { const c = project.clips.find((x) => x.shotId === shot.id); if (c) { setPlayhead(c.startFrame); setSelected(c.id); } }}>
+                                        <b>镜{shot.no}</b>{shot.shotSize ? ` ${shot.shotSize}` : ""} 计划 {shot.durationSec}s / 实际 {actual.toFixed(1)}s
+                                        <span className={status === "正常" ? "evercut-ok" : "evercut-warn-text"}> {status}</span>
+                                        {shot.dialogue ? <span className="evercut-muted"> 「{shot.dialogue}」</span> : null}
+                                    </button>
+                                    <button title="把选中片段绑定到此镜" disabled={!selClip}
+                                        onClick={() => selClip && patchClip(selClip.id, { shotId: shot.id })}>绑定</button>
+                                    <button title="删除此镜" onClick={() => commit({ ...project, storyboard: storyboard.filter((x) => x.id !== shot.id) })}><X size={12} /></button>
+                                </div>
+                            );
+                        })}
+                        {!storyboard.length && <div className="evercut-empty">还没有分镜表。导入 JSON（数组，含 no/durationSec/dialogue/shotSize）或在下面手动加镜。</div>}
+                    </div>
+                    <div className="evercut-shot-form">
+                        <input placeholder="镜号" value={shotForm.no} onChange={(e) => setShotForm({ ...shotForm, no: e.target.value })} />
+                        <input placeholder="时长s" type="number" value={shotForm.durationSec} onChange={(e) => setShotForm({ ...shotForm, durationSec: e.target.value })} />
+                        <input placeholder="景别" value={shotForm.shotSize} onChange={(e) => setShotForm({ ...shotForm, shotSize: e.target.value })} />
+                        <input placeholder="台词" value={shotForm.dialogue} onChange={(e) => setShotForm({ ...shotForm, dialogue: e.target.value })} />
+                        <button onClick={addShot}><Plus size={13} /> 加镜</button>
+                    </div>
+                    <div className="evercut-panel-head" style={{ marginTop: 14 }}>可用区间与瑕疵</div>
+                    {selAsset ? (
+                        <div className="evercut-prop-list">
+                            <span className="evercut-muted">{selAsset.name} · 播放头在素材 {fmtTime(selSourceFrame, fps)}
+                                {selAsset.usableRange ? ` · 可用 ${fmtTime(selAsset.usableRange.inFrame, fps)}–${fmtTime(selAsset.usableRange.outFrame, fps)}` : " · 未标可用区间"}</span>
+                            <span className="evercut-row">
+                                <button onClick={() => setUsable("in")}>设可用入点</button>
+                                <button onClick={() => setUsable("out")}>设可用出点</button>
+                                {selAsset.usableRange && <button onClick={() => patchAsset(selAsset.id, { usableRange: null })}>清除</button>}
+                            </span>
+                            <span className="evercut-row">
+                                <input placeholder="瑕疵备注（脸漂/手崩…）" value={defectNote} onChange={(e) => setDefectNote(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+                                <button onClick={addDefect}><AlertTriangle size={13} /> 标瑕疵</button>
+                            </span>
+                            {(selAsset.defects ?? []).map((d) => (
+                                <span key={d.id} className="evercut-row evercut-defect-row">
+                                    <button onClick={() => selClip && setPlayhead(selClip.startFrame + (d.frame - selClip.sourceInFrame) / selClip.speed)}>
+                                        {fmtTime(d.frame, fps)} {d.note}</button>
+                                    <button onClick={() => patchAsset(selAsset.id, { defects: (selAsset.defects ?? []).filter((x) => x.id !== d.id) })}><X size={12} /></button>
+                                </span>
+                            ))}
+                        </div>
+                    ) : <div className="evercut-empty">选中时间线上的视频片段后，在播放头处标可用区间与瑕疵点。</div>}
+                    <div className="evercut-panel-head" style={{ marginTop: 14 }}>字卡模板</div>
+                    <span className="evercut-preset-row">
+                        {(Object.keys(TEXT_TEMPLATES) as TextTemplate[]).filter((t) => t !== "subtitle").map((t) => (
+                            <button key={t} onClick={() => addTextTemplate(t)}>{TEXT_TEMPLATES[t].label}</button>
+                        ))}
+                    </span>
+                    <div className="evercut-panel-head" style={{ marginTop: 14 }}>连续性与发布质检</div>
+                    <button className="evercut-wide" onClick={() => void openContinuity(0, {})}>首尾帧连续性检查</button>
+                    <div className="evercut-qc-list">
+                        {qcItems.map((q, i) => (
+                            <div key={i} className="evercut-qc-row">
+                                {q.ok ? <CheckCircle2 size={14} className="evercut-ok" /> : <AlertTriangle size={14} className="evercut-warn-text" />}
+                                <span>{q.label}</span>
+                            </div>
+                        ))}
+                    </div>
+                </aside>
+                )}
             </div>
 
             <section className="evercut-timeline">
@@ -1031,7 +1284,11 @@ function Editor({ ctx }: PluginPageProps) {
                                                 style={{ left: clip.startFrame * pxPerFrame, width: Math.max(14, clip.durationFrames * pxPerFrame), background: TRACK_COLORS[track.kind] }}
                                                 onPointerDown={(e) => onClipPointer(e, clip, "move")}>
                                                 <div className="evercut-clip-edge evercut-left" onPointerDown={(e) => onClipPointer(e, clip, "in")} />
-                                                <span className="evercut-clip-label">{clip.text || asset?.name || "片段"}</span>
+                                                <span className="evercut-clip-label">{clip.shotId ? `镜${storyboard.find((x) => x.id === clip.shotId)?.no ?? "?"} · ` : ""}{clip.text || asset?.name || "片段"}{clipDefects(clip).length ? " ⚠" : ""}</span>
+                                                {clipDefects(clip).map((d) => (
+                                                    <span key={d.id} className="evercut-defect-tick" title={`瑕疵 ${d.note}`}
+                                                        style={{ left: ((d.frame - clip.sourceInFrame) / clip.speed) * pxPerFrame }} />
+                                                ))}
                                                 <span className="evercut-clip-dur">{(clip.durationFrames / fps).toFixed(1)}s</span>
                                                 {(clip.keyframes ?? []).map((k) => (
                                                     <span key={k.frame} className="evercut-kf-diamond" title={`关键帧 ${fmtTime(clip.startFrame + k.frame, fps)}`}
@@ -1070,6 +1327,15 @@ function Editor({ ctx }: PluginPageProps) {
                         <label className="evercut-row-check"><input type="checkbox" checked={exportLoudness} onChange={(e) => setExportLoudness(e.target.checked)} /> 响度标准化 -14 LUFS</label>
                         <label className="evercut-row-check"><input type="checkbox" checked={exportDuck} onChange={(e) => setExportDuck(e.target.checked)} /> BGM 自动压低（配音在场时）</label>
                     </div>
+                    <div className="evercut-qc-list">
+                        <div className="evercut-muted"><ListChecks size={13} /> 发布质检</div>
+                        {qcItems.map((q, i) => (
+                            <div key={i} className="evercut-qc-row">
+                                {q.ok ? <CheckCircle2 size={14} className="evercut-ok" /> : <AlertTriangle size={14} className="evercut-warn-text" />}
+                                <span>{q.label}</span>
+                            </div>
+                        ))}
+                    </div>
                     {exportState.phase !== "idle" && (
                         <div>
                             <div className="evercut-muted">{exportState.phase}{exportState.encoder ? ` · ${exportState.encoder}` : ""} {Math.round(exportState.progress * 100)}%</div>
@@ -1091,6 +1357,31 @@ function Editor({ ctx }: PluginPageProps) {
                     </div>
                 </div></div>
             )}
+            {continuity && (() => {
+                const main = project.clips.filter((c) => c.trackId === "track_main").sort((a, b) => a.startFrame - b.startFrame);
+                const a = main[continuity.pair], b = main[continuity.pair + 1];
+                const nameOf = (c?: Clip) => c?.assetId ? project.assets.find((x) => x.id === c.assetId)?.name ?? "片段" : "片段";
+                return (
+                <div className="evercut-modal-mask"><div className="evercut-modal evercut-modal-wide">
+                    <h3>首尾帧连续性检查（接点 {continuity.pair + 1} / {main.length - 1}）</h3>
+                    <p>左：上一片段尾帧（{nameOf(a)}）· 右：下一片段首帧（{nameOf(b)}）。人工看站位、持物手、造型、光向是否衔接，不做 AI 判定。</p>
+                    <div className="evercut-continuity">
+                        <figure>{continuity.tail ? <img src={continuity.tail} alt="尾帧" /> : <div className="evercut-empty">抽帧失败</div>}<figcaption>尾帧</figcaption></figure>
+                        <figure>{continuity.head ? <img src={continuity.head} alt="首帧" /> : <div className="evercut-empty">抽帧失败</div>}<figcaption>首帧</figcaption></figure>
+                    </div>
+                    <label className="evercut-row-check">
+                        <input type="checkbox" checked={!!continuity.checked[continuity.pair]}
+                            onChange={(e) => setContinuity({ ...continuity, checked: { ...continuity.checked, [continuity.pair]: e.target.checked } })} />
+                        此接点已人工确认衔接
+                    </label>
+                    <div className="evercut-row evercut-end">
+                        <button disabled={continuity.pair === 0} onClick={() => void openContinuity(continuity.pair - 1, continuity.checked)}>上一接点</button>
+                        <button disabled={continuity.pair >= main.length - 2} onClick={() => void openContinuity(continuity.pair + 1, continuity.checked)}>下一接点</button>
+                        <button className="evercut-primary" onClick={() => setContinuity(null)}>关闭</button>
+                    </div>
+                </div></div>
+                );
+            })()}
         </div>
     );
 }

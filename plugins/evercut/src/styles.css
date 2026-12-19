@@ -98,3 +98,20 @@
 .evercut-progress{height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0}
 .evercut-progress>div{height:100%;background:#E8A33D;transition:width .3s ease}
 .evercut-download{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.evercut-drama{width:320px;flex:none;border-left:1px solid var(--evercut-border)}
+.evercut-shot-list{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+.evercut-shot-row{display:flex;gap:5px;align-items:stretch}
+.evercut-shot-main{flex:1;min-width:0;justify-content:flex-start;text-align:left;font-size:12px;white-space:normal}
+.evercut-shot-form{display:grid;grid-template-columns:52px 62px 62px 1fr auto;gap:5px}
+.evercut-shot-form input{min-width:0;padding:4px 6px;font-size:12px}
+.evercut-ok{color:#7FB069}.evercut-warn-text{color:var(--evercut-gold)}
+.evercut-defect-tick{position:absolute;top:0;bottom:0;width:3px;margin-left:-1px;background:#D9534F;z-index:3;pointer-events:none}
+.evercut-defect-row button:first-child{flex:1;justify-content:flex-start}
+.evercut-qc-list{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.evercut-qc-row{display:flex;gap:7px;align-items:flex-start;font-size:12.5px;color:var(--evercut-muted)}
+.evercut-qc-row svg{flex:none;margin-top:2px}
+.evercut-modal-wide{width:640px}
+.evercut-continuity{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.evercut-continuity figure{margin:0}
+.evercut-continuity img{width:100%;border-radius:8px;background:#000;display:block}
+.evercut-continuity figcaption{text-align:center;color:var(--evercut-muted);font-size:12px;margin-top:5px}

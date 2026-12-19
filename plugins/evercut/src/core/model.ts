@@ -10,7 +10,26 @@ export interface Asset {
   kind: 'video' | 'audio' | 'image';
   durationFrames: number; width?: number; height?: number;
   hasAudio: boolean; source: AssetSource | null;
+  usableRange?: { inFrame: number; outFrame: number } | null; // 可用区间（素材帧）
+  defects?: DefectMark[]; // 瑕疵点（素材帧+备注）
 }
+export interface DefectMark { id: string; frame: number; note: string }
+/** 分镜表一行（AI 短剧专属层） */
+export interface StoryboardShot {
+  id: string; no: string; durationSec: number;
+  dialogue?: string; shotSize?: string; note?: string;
+}
+/** 字卡模板（自研样式，预览与导出共用数值） */
+export type TextTemplate = 'subtitle' | 'nameplate' | 'location' | 'title' | 'endcard' | 'ai-badge';
+export interface ClipTextStyle { template: TextTemplate }
+export const TEXT_TEMPLATES: Record<TextTemplate, { label: string; sample: string; fontScale: number; color: string; yRatio: number; xRatio: number; box: boolean }> = {
+  subtitle: { label: '字幕', sample: '字幕文字', fontScale: 1, color: '#FFFFFF', yRatio: 0.86, xRatio: 0.5, box: false },
+  nameplate: { label: '名牌', sample: '温叙 · 捉鬼师', fontScale: 0.9, color: '#F5E6C8', yRatio: 0.78, xRatio: 0.16, box: true },
+  location: { label: '地点字', sample: '栖云市 · 归途旅行社', fontScale: 0.85, color: '#FFFFFF', yRatio: 0.1, xRatio: 0.14, box: true },
+  title: { label: '标题卡', sample: '第一集 · 镜子里的人', fontScale: 1.9, color: '#FFFFFF', yRatio: 0.5, xRatio: 0.5, box: false },
+  endcard: { label: '片尾字卡', sample: '第 1 集完', fontScale: 1.5, color: '#F5E6C8', yRatio: 0.5, xRatio: 0.5, box: false },
+  'ai-badge': { label: 'AI 标识', sample: 'AI 生成', fontScale: 0.6, color: '#FFFFFF', yRatio: 0.05, xRatio: 0.9, box: true },
+};
 export interface Clip {
   id: string; assetId: string | null; trackId: string;
   startFrame: number; durationFrames: number; sourceInFrame: number;
@@ -18,6 +37,8 @@ export interface Clip {
   reverse?: boolean; freeze?: boolean;
   transitionIn?: { type: 'fade' | 'dissolve' | 'black'; durationFrames: number } | null;
   text?: string;            // 字幕轨
+  shotId?: string;          // 对应分镜 id
+  textStyle?: ClipTextStyle; // 字卡模板
   transform?: Transform;    // 基础变换（主轨 x/y 为中心偏移比例，叠加轨 x/y 为左上角比例、scale 为宽度比例）
   keyframes?: Keyframe[];   // 变换关键帧（frame 为片段内帧偏移）
   color?: ColorGrade;       // 调色（主/叠加轨）
@@ -45,6 +66,7 @@ export interface Project {
   settings: { width: number; height: number; fps: number; sampleRate: number };
   subtitleStyle: SubtitleStyle;
   assets: Asset[]; tracks: Track[]; clips: Clip[];
+  storyboard?: StoryboardShot[]; // 分镜表（AI 短剧专属层）
   createdAt: string; updatedAt: string;
 }
 export const TRACK_ORDER: TrackKind[] = ['overlay', 'subtitle', 'main', 'voice', 'bgm'];
@@ -87,6 +109,7 @@ export function validateProject(p: Project): string[] {
     }
   }
   for (const t of p.tracks) {
+    if (t.kind === 'subtitle') continue; // 字幕/字卡/AI 标识可叠放
     const cs = p.clips.filter((c) => c.trackId === t.id).sort((a, b) => a.startFrame - b.startFrame);
     for (let i = 1; i < cs.length; i++) {
       if (cs[i].startFrame < cs[i - 1].startFrame + cs[i - 1].durationFrames)
