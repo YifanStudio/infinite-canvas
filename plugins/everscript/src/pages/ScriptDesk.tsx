@@ -666,8 +666,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     {([["script", "剧本"], ["shots", "分镜"], ["assets", "资产"], ["board", "制片看板"]] as [Tab, string][]).map(([t, label]) => (
                         <button key={t} role="tab" aria-selected={tab === t}
                             className={`es-tab${tab === t ? " es-active" : ""}`} onClick={() => setTab(t)}>
-                            {label}{t === "shots" && <span className="es-cnt">{scene?.shots.length ?? 0} 镜</span>}
-                            {t === "assets" && <span className="es-cnt">{project.assets.length}</span>}
+                            {label}<span className={`es-cnt${t === "board" && pendingCount ? " es-cnt-gold" : ""}`}>（{t === "script" ? project.episodes.length
+                                : t === "shots" ? scene?.shots.length ?? 0
+                                : t === "assets" ? project.assets.length : pendingCount}）</span>
                         </button>
                     ))}
                 </nav>
