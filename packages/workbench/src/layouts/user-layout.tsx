@@ -51,8 +51,26 @@ function LayoutFrame({ entry, parentSignal, fallback, ...props }: Pick<PluginLay
     return <Frame {...props} ctx={contribution.ctx} Link={Link} brand={brand} />;
 }
 
+const NAV_ORDER_KEY = "workbench-nav-order";
+
+function readNavOrder(): string[] {
+    try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(NAV_ORDER_KEY) ?? "[]");
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    } catch { return []; }
+}
+
 export default function UserLayout({ children }: { children: ReactNode }) {
     const tools = useContext(NavigationContext);
+    const [navOrder, setNavOrder] = useState<string[]>(readNavOrder);
+    const reorderNav = useCallback((ids: string[]) => {
+        setNavOrder(ids);
+        try { localStorage.setItem(NAV_ORDER_KEY, JSON.stringify(ids)); } catch { /* 本地偏好不可写时只影响下次打开 */ }
+    }, []);
+    const resetNavOrder = useCallback(() => {
+        setNavOrder([]);
+        try { localStorage.removeItem(NAV_ORDER_KEY); } catch { /* 同上 */ }
+    }, []);
     const { pathname } = useLocation();
     const canvas = useMatch("/canvas/:id");
     const extension = useMatch("/extensions/:pageId");
@@ -71,7 +89,13 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         const active = extension?.params.pageId === entry.id;
         catalog.push({ id: entry.id, title: item.title, to, active, icon: item.icon ?? <Puzzle className="size-4" /> });
     }
-    const entries = (binding ? resolveNavigation(catalog, binding) : catalog).map(({ icon, ...item }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
+    const resolved = binding ? resolveNavigation(catalog, binding) : catalog;
+    // 用户拖拽排的顺序优先；没排过的新入口（新装插件）按原序追加到末尾，不丢已有顺序。
+    const rank = new Map(navOrder.map((id, index) => [id, index]));
+    const entries = resolved
+        .map((item, index) => ({ item, key: rank.get(item.id) ?? navOrder.length + index }))
+        .sort((a, b) => a.key - b.key)
+        .map(({ item: { icon, ...item } }) => ({ ...item, label: <>{icon}<span>{item.title}</span></> }));
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
@@ -100,7 +124,8 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const mount = useCallback((slot: HTMLDivElement | null) => { if (slot) slot.appendChild(pageRoot); }, [pageRoot]);
     const page = <div ref={mount} className="h-full min-h-0 min-w-0 flex-1 overflow-hidden" />;
     const standard = <div className="flex h-full min-h-0 min-w-0">
-        {sidebar && isDesktop ? <AppSidebar items={items} brand={brand} collapsed={sidebarCollapsed} onToggle={toggleSidebar} /> : null}
+        {sidebar && isDesktop ? <AppSidebar items={items} brand={brand} collapsed={sidebarCollapsed} onToggle={toggleSidebar}
+            onReorder={reorderNav} onResetOrder={resetNavOrder} orderCustomized={navOrder.length > 0} /> : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {sidebar && isDesktop ? <AppTopBar actions={actions} /> : sidebar && !isDesktop ? <div>{navigation}</div> : null}
             {page}

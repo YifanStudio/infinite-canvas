@@ -150,3 +150,41 @@
 .es-chat-in{position:sticky;bottom:0;background:var(--es-card2);padding-top:8px}
 .es-chat-in input{border-radius:999px;padding:7px 14px}
 .es-chat-in button{border-radius:999px}
+
+/* 1.0.3 界面修复：左目录不变形、手风琴、切页签不跳、资产分组排序、气泡调暗。
+   动效口径（emil）：强 ease-out、UI 过渡 ≤200ms、只动 transform/opacity 与手风琴行高；
+   一致性口径（interface-design）：同一金色信号、同一间距节奏、标签一处定义全站复用。 */
+.everscript-root{--es-ease-out:cubic-bezier(.23,1,.32,1)}
+.everscript-root button{transition:border-color 150ms ease,background-color 150ms ease,color 150ms ease,transform 160ms var(--es-ease-out)}
+.everscript-root button:focus-visible,.es-ep:focus-visible{outline:2px solid rgba(232,163,61,.65);outline-offset:1px}
+.es-badge{flex:none;display:inline-flex;align-items:center;height:20px;line-height:1}
+.es-main{min-height:0}
+.es-left{width:232px;min-height:0;overflow:hidden;padding:14px 10px 10px}
+.es-eps{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
+.es-ep{min-height:52px}
+.es-ep .es-t{align-items:center}
+.es-ep .es-tt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.es-ep .es-meta{padding-left:19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.es-chev{flex:none;color:var(--es-weak);transition:transform 180ms var(--es-ease-out)}
+.es-chev.es-open{transform:rotate(90deg)}
+.es-scenes{display:grid;grid-template-rows:0fr;transition:grid-template-rows 200ms var(--es-ease-out)}
+.es-scenes.es-open{grid-template-rows:1fr}
+.es-scenes-in{overflow:hidden;min-height:0}
+.es-scene{align-items:center;min-height:32px}
+.es-scene .es-st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.es-fold{flex:none}
+.es-center{min-height:0}
+.es-work{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
+.es-right{min-height:0;overflow-y:auto;scrollbar-gutter:stable}
+.es-chat-log{scrollbar-gutter:stable}
+.es-sortbar{display:flex;align-items:center;gap:6px;margin-bottom:14px;font-size:12px;color:var(--es-weak)}
+.es-sortbar button{padding:3px 12px;font-size:12px;border-radius:999px;color:var(--es-muted)}
+.es-agroup{margin-bottom:20px}
+.es-agroup-h{margin:0 0 10px;font-size:12px;font-weight:600;color:var(--es-muted);letter-spacing:.04em;display:flex;gap:8px;align-items:baseline}
+.es-agroup-h span{color:var(--es-weak);font-weight:400;font-variant-numeric:tabular-nums}
+.es-acard h4{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.es-msg-row.es-me .es-msg{background:#CE9234;color:#1F1503}
+@media (prefers-reduced-motion:reduce){
+.es-chev,.es-scenes,.everscript-root button{transition:none}
+.everscript-root button:active{transform:none}
+}

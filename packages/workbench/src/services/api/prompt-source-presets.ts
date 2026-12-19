@@ -9,7 +9,9 @@ export type PromptSource = {
     builtIn: boolean;
 };
 
-const PROMPT_REGISTRY_SOURCE_BASE = "https://raw.githubusercontent.com/yukkcat/image-prompts/main/dist/sources";
+// 内置来源走 jsDelivr 镜像：raw.githubusercontent.com 在国内时通时断，镜像稳定得多；
+// 拉取失败时运行时自动回退原地址（见 prompt-source-runtime 的 fallbackUrl）。
+const PROMPT_REGISTRY_SOURCE_BASE = "https://cdn.jsdelivr.net/gh/yukkcat/image-prompts@main/dist/sources";
 
 export function createPromptSource(source?: Partial<PromptSource>): PromptSource {
     return {

@@ -22,10 +22,39 @@ export type RawPrompt = {
 
 type RunOptions = { signal?: AbortSignal };
 
+// 单来源总预算约 15 秒（含回退重试）：网络卡住时快速标失败，不堵其他来源。
+const FETCH_BUDGET_MS = 15_000;
+
+/** jsDelivr 镜像与 GitHub raw 原地址互为回退；其他地址无回退。 */
+function fallbackUrl(url: string) {
+    const mirror = url.match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^@/]+)@([^/]+)\/(.+)$/);
+    if (mirror) return `https://raw.githubusercontent.com/${mirror[1]}/${mirror[2]}/${mirror[3]}/${mirror[4]}`;
+    const raw = url.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (raw) return `https://cdn.jsdelivr.net/gh/${raw[1]}/${raw[2]}@${raw[3]}/${raw[4]}`;
+    return "";
+}
+
 async function fetchSource(source: PromptSource, options?: RunOptions) {
-    const response = await fetch(network.url(source.url), { cache: "no-store", signal: options?.signal });
-    if (!response.ok) throw new Error(`请求失败（${response.status}）`);
-    return response.json();
+    const deadline = Date.now() + FETCH_BUDGET_MS;
+    const urls = [source.url, fallbackUrl(source.url)].filter(Boolean);
+    let lastError: unknown = null;
+    for (const url of urls) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        try {
+            const timeout = AbortSignal.timeout(remaining);
+            const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+            const response = await fetch(network.url(url), { cache: "no-store", signal });
+            if (!response.ok) throw new Error(`请求失败（${response.status}）`);
+            return await response.json();
+        } catch (error) {
+            if (options?.signal?.aborted) throw error;
+            lastError = error;
+        }
+    }
+    if (lastError instanceof DOMException && lastError.name === "TimeoutError")
+        throw new Error(`请求超时（${FETCH_BUDGET_MS / 1000} 秒内未拉到）`);
+    throw lastError ?? new Error("请求超时");
 }
 
 export async function runPromptSource(source: PromptSource, options?: RunOptions): Promise<RawPrompt[]> {

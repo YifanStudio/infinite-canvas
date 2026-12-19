@@ -1,7 +1,7 @@
 // EverScript 剧本台页面：集/场/镜管理、审阅门与定版锁、资产引用、看板、
 // 右侧对话栏直连本机队列服务（127.0.0.1:18741，Cooper hook 轮询回复）。
 import { useCallback, useEffect, useMemo, useRef, useState} from "react";
-import { BookOpenText, Check, Copy, Download, Lock, Plus, Send, Trash2, Upload, X} from "lucide-react";
+import { BookOpenText, Check, ChevronRight, Copy, Download, Lock, Plus, Send, Trash2, Upload, X} from "lucide-react";
 import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
@@ -14,6 +14,9 @@ export const SCRIPT_DOMAIN = "script";
 const AUTOSAVE_KEY = "everscript:project";
 const QUEUE = "http://127.0.0.1:18741";
 type Tab = "script" | "shots" | "assets" | "board";
+type AssetSort = "refs" | "status" | "recent";
+const ASSET_SORT_LABEL: Record<AssetSort, string> = { refs: "常用", status: "状态", recent: "最近修改" };
+const STATUS_RANK: Record<Status, number> = { review: 0, draft: 1, locked: 2, void: 3 };
 interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean}
 
 const badgeCls = (s: Status) => `es-badge${s === "review"? " es-review": s === "locked"? " es-locked": s === "void"? " es-warn": ""}`;
@@ -27,6 +30,11 @@ function ScriptDesk({ ctx}: PluginPageProps) {
 const [project, setProject] = useState<ScriptProject>(() => createProject("未命名项目"));
 const [loaded, setLoaded] = useState(false);
 const [epId, setEpId] = useState<string | null>(null);
+const [expandedEpId, setExpandedEpId] = useState<string | null>(null);
+const [assetSort, setAssetSort] = useState<AssetSort>(() => {
+try { const v = localStorage.getItem("everscript:asset-sort"); return v === "status" || v === "recent"? v: "refs";}
+catch { return "refs";}
+});
 const [sceneId, setSceneId] = useState<string | null>(null);
 const [shotId, setShotId] = useState<string | null>(null);
 const [assetId, setAssetId] = useState<string | null>(null);
@@ -60,7 +68,7 @@ if (cancelled) return;
 const p = initial?? createProject("未命名项目");
 setProject(p); setLoaded(true);
 const ep = p.episodes[0]; const scene = ep?.scenes.find((s) => s.shots.length)?? ep?.scenes[0];
-setEpId(ep?.id?? null); setSceneId(scene?.id?? null); setShotId(scene?.shots[0]?.id?? null);
+setEpId(ep?.id?? null); setExpandedEpId(ep?.id?? null); setSceneId(scene?.id?? null); setShotId(scene?.shots[0]?.id?? null);
 })();
 return () => { cancelled = true;};
 // 只挂载时跑一次
@@ -103,8 +111,22 @@ const contextLabel = ep && scene
 const selectEpScene = (eId: string, sId?: string) => {
 const e = project.episodes.find((x) => x.id === eId);
 const s = e?.scenes.find((x) => x.id === sId)?? e?.scenes[0];
-setEpId(eId); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null); setAssetId(null);
+setEpId(eId); setExpandedEpId(eId); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null); setAssetId(null);
 };
+// 集目录手风琴：点集行展开并选中，再点同一集只收起场列表，当前集/场/镜上下文保留不动。
+const toggleEp = (eId: string) => {
+if (expandedEpId === eId) { setExpandedEpId(null); return;}
+if (ep?.id === eId) { setExpandedEpId(eId); return;}
+selectEpScene(eId);
+};
+const changeAssetSort = (mode: AssetSort) => {
+setAssetSort(mode);
+try { localStorage.setItem("everscript:asset-sort", mode);} catch { /* 偏好不可写时只影响下次打开 */}
+};
+const sortedAssets = (kind: AssetKind) => project.assets.filter((a) => a.kind === kind).sort((a, b) =>
+assetSort === "refs"? refCount(project, b.id) - refCount(project, a.id) || b.updatedAt.localeCompare(a.updatedAt)
+: assetSort === "status"? STATUS_RANK[a.status] - STATUS_RANK[b.status] || refCount(project, b.id) - refCount(project, a.id)
+: b.updatedAt.localeCompare(a.updatedAt));
 
 // ---- 对话栏：轮询本机队列 /thread，发送 POST /send 带当前镜上下文 ----
 const refreshChat = useCallback(async () => {
@@ -143,7 +165,7 @@ if (s) Object.assign(s, patch);
 const addEpisode = () => {
 const e = newEpisode(String(project.episodes.length + 1));
 mutate((p) => { p.episodes.push(e);}, `新建第 ${e.no} 集`);
-setEpId(e.id); setSceneId(e.scenes[0].id); setShotId(null);
+setEpId(e.id); setExpandedEpId(e.id); setSceneId(e.scenes[0].id); setShotId(null);
 };
 const addScene = () => {
 if (!ep) return;
@@ -216,14 +238,14 @@ if (!p) { setNotice("JSON 工程包解析失败，没导入"); return;}
 } else p = importMarkdown(text);
 setProject(p);
 const e = p.episodes[0]; const s = e?.scenes.find((x) => x.shots.length)?? e?.scenes[0];
-setEpId(e?.id?? null); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null);
+setEpId(e?.id?? null); setExpandedEpId(e?.id?? null); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null);
 setNotice(`已导入《${p.name}》：${p.episodes.length} 集`);
 };
 const loadSample = () => {
 const p = sampleProject();
 setProject(p);
 const e = p.episodes[0]; const s = e.scenes[2];
-setEpId(e.id); setSceneId(s.id); setShotId(s.shots[1].id); setTab("shots");
+setEpId(e.id); setExpandedEpId(e.id); setSceneId(s.id); setShotId(s.shots[1].id); setTab("shots");
 setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
 };
 
@@ -317,22 +339,39 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
             <div className="es-main">
                 <aside className="es-left">
                     <div className="es-sec">集 / 场<button onClick={addEpisode}><Plus size={11} />加集</button></div>
-                    {project.episodes.map((e) => (
+                    <div className="es-eps">
+                    {project.episodes.map((e) => {
+                        const expanded = expandedEpId === e.id;
+                        return (
                         <div key={e.id}>
-                            <div className={`es-ep${ep?.id === e.id ? " es-active" : ""}`} onClick={() => selectEpScene(e.id)}>
-                                <div className="es-t">第 {e.no} 集《{e.title}》<span className={badgeCls(e.status)}>{STATUS_LABEL[e.status]}</span></div>
+                            <div className={`es-ep${ep?.id === e.id ? " es-active" : ""}`} role="button" tabIndex={0}
+                                aria-expanded={expanded} title={`第 ${e.no} 集《${e.title}》`}
+                                onClick={() => toggleEp(e.id)}
+                                onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleEp(e.id); } }}>
+                                <div className="es-t">
+                                    <ChevronRight size={13} className={`es-chev${expanded ? " es-open" : ""}`} />
+                                    <span className="es-tt">第 {e.no} 集《{e.title}》</span>
+                                    <span className={badgeCls(e.status)}>{STATUS_LABEL[e.status]}</span>
+                                </div>
                                 <div className="es-meta">{project.arcs.find((a) => a.id === e.arcId)?.title ?? "未分篇"} · {e.scenes.reduce((n, s) => n + s.shots.length, 0)} 镜</div>
                             </div>
-                            {ep?.id === e.id && e.scenes.map((s) => (
-                                <div key={s.id} className={`es-scene${scene?.id === s.id ? " es-active" : ""}`}
-                                    onClick={() => selectEpScene(e.id, s.id)}>
-                                    <span><span className="es-n">{s.no}</span> {s.title}</span>
-                                    <span className={badgeCls(s.status)}>{STATUS_LABEL[s.status]}</span>
+                            <div className={`es-scenes${expanded ? " es-open" : ""}`} aria-hidden={!expanded}>
+                                <div className="es-scenes-in">
+                                {e.scenes.map((s) => (
+                                    <div key={s.id} className={`es-scene${ep?.id === e.id && scene?.id === s.id ? " es-active" : ""}`}
+                                        title={`${s.no} ${s.title}`}
+                                        onClick={() => selectEpScene(e.id, s.id)}>
+                                        <span className="es-st"><span className="es-n">{s.no}</span> {s.title}</span>
+                                        <span className={badgeCls(s.status)}>{STATUS_LABEL[s.status]}</span>
+                                    </div>
+                                ))}
                                 </div>
-                            ))}
+                            </div>
                         </div>
-                    ))}
+                        );
+                    })}
                     {ep && <button style={{ margin: "6px 8px" }} onClick={addScene}><Plus size={12} />加场</button>}
+                    </div>
                     <details className="es-fold">
                         <summary>资产 {project.assets.length} · 待拍板 <b className="es-gold">{pendingCount}</b>
                             {shotsAll.some(({ shot: s }) => s.needsReview) &&
@@ -416,17 +455,35 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         {tab === "assets" && (
                             project.assets.length === 0
                                 ? <div className="es-empty">资产库为空。人物先小传/妆造卡、后生成，设计在前。用右上按钮建正本，镜里只引用。</div>
-                                : <div className="es-grid">{project.assets.map((a) => (
-                                    <div key={a.id} className={`es-acard${asset?.id === a.id ? " es-sel" : ""}`}
-                                        onClick={() => setAssetId(a.id)}>
-                                        <div className="es-face">{a.source?.storageKey ? `正本图 ${a.source.storageKey}` : `${ASSET_KIND_LABEL[a.kind]}正本（未挂图）`}</div>
-                                        <h4>{a.name}</h4>
-                                        <p className="es-meta2">{a.summary || "（摘要未填）"}</p>
-                                        <div className="es-foot">
-                                            <span className={badgeCls(a.status)}>{STATUS_LABEL[a.status]}</span>
-                                            <span className="es-meta2">被引用 {refCount(project, a.id)} 镜</span>
-                                        </div>
-                                    </div>))}</div>
+                                : <>
+                                    <div className="es-sortbar">
+                                        <span>排序</span>
+                                        {(Object.keys(ASSET_SORT_LABEL) as AssetSort[]).map((mode) => (
+                                            <button key={mode} className={assetSort === mode ? "es-on" : ""}
+                                                aria-pressed={assetSort === mode}
+                                                onClick={() => changeAssetSort(mode)}>{ASSET_SORT_LABEL[mode]}</button>
+                                        ))}
+                                    </div>
+                                    {(Object.keys(ASSET_KIND_LABEL) as AssetKind[])
+                                        .filter((kind) => project.assets.some((a) => a.kind === kind))
+                                        .map((kind) => (
+                                        <section key={kind} className="es-agroup">
+                                            <h4 className="es-agroup-h">{ASSET_KIND_LABEL[kind]}
+                                                <span>{project.assets.filter((a) => a.kind === kind).length}</span></h4>
+                                            <div className="es-grid">{sortedAssets(kind).map((a) => (
+                                                <div key={a.id} className={`es-acard${asset?.id === a.id ? " es-sel" : ""}`}
+                                                    onClick={() => setAssetId(a.id)}>
+                                                    <div className="es-face">{a.source?.storageKey ? `正本图 ${a.source.storageKey}` : `${ASSET_KIND_LABEL[a.kind]}正本（未挂图）`}</div>
+                                                    <h4 title={a.name}>{a.name}</h4>
+                                                    <p className="es-meta2">{a.summary || "（摘要未填）"}</p>
+                                                    <div className="es-foot">
+                                                        <span className={badgeCls(a.status)}>{STATUS_LABEL[a.status]}</span>
+                                                        <span className="es-meta2">被引用 {refCount(project, a.id)} 镜</span>
+                                                    </div>
+                                                </div>))}</div>
+                                        </section>
+                                    ))}
+                                </>
                         )}
 
                         {tab === "board" && (

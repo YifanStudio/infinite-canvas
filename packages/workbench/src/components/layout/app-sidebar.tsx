@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
-import { Ellipsis, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { Ellipsis, GripVertical, LayoutGrid, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw } from "lucide-react";
 import type { PluginLayoutProps } from "@infinite-canvas/plugin-sdk";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
@@ -17,8 +17,17 @@ const RECENT_LIMIT = 5;
 const SIDEBAR_MOTION_MS = 260;
 const SIDEBAR_MOTION_SECONDS = SIDEBAR_MOTION_MS / 1000;
 const SIDEBAR_EASE = [0.22, 1, 0.36, 1] as const;
+// 拖拽排序：行高 40 + 间距 4；让位用强 ease-out 短过渡，被拖项直接跟手不加过渡。
+const NAV_ROW_STEP = 44;
+const NAV_SHIFT_TRANSITION = "transform 180ms cubic-bezier(0.23, 1, 0.32, 1)";
 
-export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<PluginLayoutProps, "items" | "brand"> & { collapsed?: boolean; onToggle: () => void }) {
+type NavDrag = { id: string; from: number; to: number; startY: number; dy: number; active: boolean };
+
+export function AppSidebar({ items, brand, collapsed = false, onToggle, onReorder, onResetOrder, orderCustomized = false }:
+    Pick<PluginLayoutProps, "items" | "brand"> & {
+        collapsed?: boolean; onToggle: () => void;
+        onReorder?: (ids: string[]) => void; onResetOrder?: () => void; orderCustomized?: boolean;
+    }) {
     const { search } = useLocation();
     const sessions = useCreateSessionStore((state) => state.sessions);
     const hydrated = useCreateSessionStore((state) => state.hydrated);
@@ -34,6 +43,44 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
     const [busy, setBusy] = useState(false);
     // 收起时先让宽度动画走完再切换成图标布局，避免文字和图标提前跳位。
     const [folded, setFolded] = useState(collapsed);
+    const [drag, setDrag] = useState<NavDrag | null>(null);
+    const suppressClick = useRef(false);
+    const reduceMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const commitOrder = (from: number, to: number) => {
+        if (!onReorder || from === to) return;
+        const ids = items.map((item) => item.id);
+        const [moved] = ids.splice(from, 1);
+        ids.splice(to, 0, moved);
+        onReorder(ids);
+    };
+    const navPointerDown = (event: ReactPointerEvent, index: number) => {
+        if (folded || collapsed || !onReorder || event.button !== 0) return;
+        suppressClick.current = false;
+        setDrag({ id: items[index].id, from: index, to: index, startY: event.clientY, dy: 0, active: false });
+    };
+    const navPointerMove = (event: ReactPointerEvent) => {
+        if (!drag) return;
+        const dy = event.clientY - drag.startY;
+        if (!drag.active && Math.abs(dy) < 6) return;
+        if (!drag.active) (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+        const to = Math.max(0, Math.min(items.length - 1, drag.from + Math.round(dy / NAV_ROW_STEP)));
+        setDrag({ ...drag, dy, to, active: true });
+    };
+    const navPointerUp = () => {
+        if (!drag) return;
+        if (drag.active) {
+            suppressClick.current = true;
+            commitOrder(drag.from, drag.to);
+        }
+        setDrag(null);
+    };
+    const navShift = (index: number) => {
+        if (!drag?.active || index === drag.from) return 0;
+        if (drag.from < drag.to && index > drag.from && index <= drag.to) return -NAV_ROW_STEP;
+        if (drag.from > drag.to && index < drag.from && index >= drag.to) return NAV_ROW_STEP;
+        return 0;
+    };
 
     useEffect(() => { void useCreateSessionStore.getState().load(); }, []);
     useEffect(() => {
@@ -90,14 +137,40 @@ export function AppSidebar({ items, brand, collapsed = false, onToggle }: Pick<P
             >{brand}</div>
             {folded ? null : <button type="button" onClick={onToggle} aria-label="收起侧栏" title="收起侧栏" className={cn("grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground cursor-pointer transition hover:text-foreground", collapsed && "pointer-events-none opacity-0")}><PanelLeftClose className="size-4" /></button>}
         </div>
-        <nav aria-label="主导航" className="shrink-0 space-y-1 px-2">
-            {items.map((item) => <Link key={item.id} to={item.to} aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined} title={folded ? item.title : undefined}
-                className={cn("flex h-10 min-w-0 items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
-                    folded ? "justify-center px-0" : "gap-2.5 px-3",
-                    collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
-                    item.active && "bg-foreground/[0.07] font-medium text-foreground")}>
-                {item.label}
-            </Link>)}
+        <nav aria-label="主导航" className="shrink-0 space-y-1 px-2"
+            onPointerMove={navPointerMove} onPointerUp={navPointerUp} onPointerCancel={() => setDrag(null)}>
+            {items.map((item, index) => {
+                const dragging = drag?.active && drag.from === index;
+                const shift = navShift(index);
+                return <Link key={item.id} to={item.to} draggable={false}
+                    aria-current={item.active ? "page" : undefined} aria-label={folded ? item.title : undefined}
+                    title={folded ? item.title : "按住拖动排序（Alt+↑/↓ 也可）"}
+                    onPointerDown={(event) => navPointerDown(event, index)}
+                    onClick={(event) => { if (suppressClick.current) { event.preventDefault(); suppressClick.current = false; } }}
+                    onKeyDown={(event) => {
+                        if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                        event.preventDefault();
+                        commitOrder(index, Math.max(0, Math.min(items.length - 1, index + (event.key === "ArrowUp" ? -1 : 1))));
+                    }}
+                    style={drag?.active ? {
+                        transform: `translateY(${dragging ? drag.dy : shift}px)${dragging ? " scale(0.98)" : ""}`,
+                        transition: dragging || reduceMotion ? "none" : NAV_SHIFT_TRANSITION,
+                        zIndex: dragging ? 2 : undefined, position: "relative",
+                    } : undefined}
+                    className={cn("group flex h-10 min-w-0 select-none items-center overflow-hidden rounded-lg text-sm text-muted-foreground transition-colors duration-200 hover:bg-foreground/[0.045] hover:text-foreground [&>span]:min-w-0 [&>span]:truncate [&>span]:transition-opacity [&>span]:duration-150 [&_svg]:size-4",
+                        folded ? "justify-center px-0" : "gap-2.5 px-3",
+                        collapsed ? "[&>span]:w-0 [&>span]:opacity-0" : "[&>span]:opacity-100 [&>span]:delay-100",
+                        item.active && "bg-foreground/[0.07] font-medium text-foreground",
+                        dragging && "cursor-grabbing bg-foreground/[0.09] text-foreground shadow-lg",
+                        drag?.active && !dragging && "pointer-events-none")}>
+                    {item.label}
+                    {!folded && onReorder ? <GripVertical aria-hidden className="ml-auto size-3.5 shrink-0 opacity-0 transition-opacity duration-150 group-hover:opacity-40" /> : null}
+                </Link>;
+            })}
+            {!folded && orderCustomized && onResetOrder ? <button type="button" onClick={onResetOrder}
+                className="flex h-7 w-full items-center gap-1.5 rounded-md px-3 text-[11px] text-muted-foreground/70 transition-colors hover:bg-foreground/[0.045] hover:text-foreground">
+                <RotateCcw className="size-3" />恢复默认顺序
+            </button> : null}
         </nav>
         <div className={cn("thin-scrollbar mt-1 min-h-0 w-[220px] flex-1 overflow-y-auto px-2 pb-3 transition-opacity", collapsed ? "invisible pointer-events-none opacity-0" : "visible opacity-100 duration-150 delay-100")}
             inert={collapsed} aria-hidden={collapsed || undefined}>

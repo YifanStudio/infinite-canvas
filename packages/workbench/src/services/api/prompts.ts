@@ -50,7 +50,6 @@ const cacheTtlMs = 1000 * 60 * 60;
 const refreshFailure = "提示词来源更新失败，请检查来源地址后重试。";
 const promptCacheStore = localforage.createInstance({ name: appDatabase, storeName: "prompt_cache" });
 const loadingSources = new Map<PromptSource, Promise<PromptSourceRefreshResult | null>>();
-let refreshQueue = Promise.resolve();
 
 function enabledSources() {
     return usePromptSourceStore.getState().sources.filter((source) => source.enabled);
@@ -117,9 +116,9 @@ async function refreshSourceRecord(source: PromptSource): Promise<PromptSourceRe
 function getOrStartRefresh(source: PromptSource) {
     const current = loadingSources.get(source);
     if (current) return current;
-    // 手动刷新、定时刷新和缓存更新共用队列，为本地数据与画布连接留出通道。
-    const loading = refreshQueue.then(() => refreshSourceRecord(source)).finally(() => loadingSources.delete(source));
-    refreshQueue = loading.then(() => undefined, () => undefined);
+    // 各来源并行拉取（单来源 15 秒超时在运行时兜底），一个卡住不堵其他来源；
+    // 同一来源的并发请求仍合并为一次。
+    const loading = refreshSourceRecord(source).finally(() => loadingSources.delete(source));
     loadingSources.set(source, loading);
     return loading;
 }
