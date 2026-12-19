@@ -7,6 +7,7 @@ import type { RequestHandler } from "express";
 import { FsStorage } from "./storage/fs-storage.js";
 import { CanvasSession } from "./canvas/session.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
+import { startEverscriptQueue } from "./server/everscript-queue.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
 import { logger } from "./utils/logger.js";
@@ -22,8 +23,10 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
     const config: ServerConfig = { url: `http://127.0.0.1:${options.port}`, mcp: options.mcp };
     const http = createServer();
     let web: WebHost | undefined;
+    let queue: { close: () => Promise<void> } | undefined;
     let stopping: Promise<void> | undefined;
     const close = () => stopping ??= (async () => {
+        await queue?.close().catch(() => {});
         const closed = new Promise<void>((resolve) => http.close(() => resolve()));
         try {
             try {
@@ -53,6 +56,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
             http.listen(options.port, "127.0.0.1", () => { http.off("error", reject); resolve(); });
         });
         config.url = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
+        queue = await startEverscriptQueue().catch((error) => { logger.error("EverScript 对话队列带起失败，服务照常运行", { error }); return undefined; });
     } catch (error) {
         try { await close(); } finally { throw error; }
     }

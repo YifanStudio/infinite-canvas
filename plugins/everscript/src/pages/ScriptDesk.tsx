@@ -609,9 +609,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <button disabled>其他 Muse</button>
                             </div>
                             {chatOnline === false && (
-                                <p className="es-offline">队列服务没在跑，对话栏离线。启动：在插件目录
-                                    <code>bridge</code> 里运行 <code>node queue_server.mjs</code>，
-                                    保持窗口开着，再回来发话。管理功能不受影响。</p>
+                                <p className="es-offline">队列服务没在跑，对话栏离线。队列随 Everboard 本地服务自动带起，
+                                    重启 Everboard 后再回来发话；仍离线就看服务日志里
+                                    「EverScript 对话队列」几行。管理功能不受影响。</p>
                             )}
                             <div className="es-chat-log">
                                 {chat.length === 0 && chatOnline && <div className="es-empty">暂无消息。发一句试试，自动带当前镜上下文。</div>}

@@ -1,5 +1,6 @@
 // EverScript 对话通道 · Liu 电脑端队列服务（正式版，随插件 bridge/ 目录分发）
-// 运行：node queue_server.mjs（保持窗口开着；须在 Tailscale 启动后启动才监听私有网地址）
+// 运行：Everboard 本地服务启动时自动带起（EVERSCRIPT_QUEUE=0 可禁用），
+// 也可手动 node queue_server.mjs；须在 Tailscale 启动后启动才监听私有网地址。
 // EverScript 右侧对话栏连 http://127.0.0.1:18741 发话/取回复；Cooper 的 hook 经
 // Tailscale 私有网轮询 /pending 并 POST /reply 写回。队列只监听本机与
 // Tailscale 私有网地址，不暴露公网。/pending、/reply 契约与原型一致。
@@ -78,7 +79,11 @@ for (const list of Object.values(os.networkInterfaces()))
       const [a, b] = n.address.split('.').map(Number);
       if (a === 100 && b >= 64 && b <= 127) addrs.push(n.address);
     }
-for (const addr of addrs)
-  http.createServer(server.listeners('request')[0])
-    .listen(PORT, addr, () => console.log(`监听 ${addr}:${PORT}`));
+if (addrs.length === 1)
+  console.log('未检测到 Tailscale 私有网地址，仅监听本机：对话栏本机可用，Cooper 远程连不上（先开 Tailscale 再重启 Everboard）');
+for (const addr of addrs) {
+  const s = http.createServer(server.listeners('request')[0]);
+  s.on('error', err => console.log(`监听 ${addr}:${PORT} 失败（${err.code || err.message}），跳过该地址`));
+  s.listen(PORT, addr, () => console.log(`监听 ${addr}:${PORT}`));
+}
 console.log(`浏览器打开 http://127.0.0.1:${PORT} 开始对话`);
