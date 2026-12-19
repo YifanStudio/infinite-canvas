@@ -9,6 +9,7 @@ description: 已实现、仍需人工确认的关键场景
 
 | 场景 | 操作与通过条件 |
 | --- | --- |
+| EverScript 剧本台 1.0.2 + 左栏删配置 | 安装 `plugins/everscript/canvas-plugin-everscript-1.0.2.tgz` 打开剧本台：顶部只剩顶栏+一条主线/页签合并横条，左目录收窄、底部「资产 · 待拍板」可展开；对话栏发一句，用户消息金色靠右、Cooper 灰色靠左、上下文小字在气泡上方、等待时显示「Cooper 正在回复…」、输入框固定栏底；切菜单与刷新数据不丢。Everboard 左栏不再有「配置」，点底部滑杆图标仍打开配置弹窗并能进插件页。 |
 | EverScript 队列自动带起 + 剧本台 1.0.1 | 先关掉手动开的队列窗口，启动 Everboard（`pnpm dev --open`）后不做任何手动启动，打开剧本台对话栏应显示 Cooper 已连接，发一句带当前镜上下文、回复落回对话栏；服务日志有「EverScript 对话队列：已随服务带起」与监听地址行。Ctrl+C 停服务后队列一起停（对话栏离线）。手动先跑 `bridge/queue_server.mjs` 占住 18741 再启动服务：服务照常起来，日志提示已有队列在运行跳过带起。`EVERSCRIPT_QUEUE=0` 启动则不带起队列。安装 `plugins/everscript/canvas-plugin-everscript-1.0.1.tgz` 后离线提示为重启 Everboard/看服务日志，不再让手动跑命令。 |
 | EverScript 剧本台 1.0.0 | 安装 `plugins/everscript/canvas-plugin-everscript-1.0.0.tgz` 后打开主导航「剧本台」：载入示例见镜 08/09/10 与红绸长鞭未定版红字警告；镜 09 点定版并锁被审阅门拦下，资产页把温叙/舞蹈教室/红绸长鞭定版后镜 09 可定版；提示词存新版本 v4；加集/加场/加镜可用；运行 `bridge/queue_server.mjs` 后对话栏显示 Cooper 已连接，发一句带当前镜上下文、回复落回对话栏，停掉队列则如实显示离线；导出 MD 与工程 JSON 可再导入；切菜单与整页刷新数据不丢。DeepSeek 与其他 Muse 显示未接入（V2）。 |
 | 让 AI 写单文件插件 | CLI 本地版在「设置 → 插件」点「让 AI 帮我写插件」，把提示词发给 AI 并要求写一个底栏菜单插件：生成的 `client.js` 默认导出只有 `contributions`（及可选 `setup`、`css`），名称说明在 `plugin.json`；点「重新加载本地插件」后能启用，菜单项出现在画布底栏扩展菜单中。 |

@@ -14,7 +14,7 @@ export const SCRIPT_DOMAIN = "script";
 const AUTOSAVE_KEY = "everscript:project";
 const QUEUE = "http://127.0.0.1:18741";
 type Tab = "script" | "shots" | "assets" | "board";
-interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number}
+interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean}
 
 const badgeCls = (s: Status) => `es-badge${s === "review"? " es-review": s === "locked"? " es-locked": s === "void"? " es-warn": ""}`;
 function download(name: string, text: string, type = "text/plain;charset=utf-8") {
@@ -39,6 +39,7 @@ const [chatOnline, setChatOnline] = useState<boolean | null>(null);
 const [chatInput, setChatInput] = useState("");
 const [candLabel, setCandLabel] = useState("");
 const importRef = useRef<HTMLInputElement>(null);
+const chatLogRef = useRef<HTMLDivElement>(null);
 const projectDataOk = useRef<boolean | null>(null);
 const projectRef = useRef(project); projectRef.current = project;
 
@@ -113,6 +114,7 @@ if (!r.ok) throw new Error(String(r.status));
 setChat(await r.json()); setChatOnline(true);
 } catch { setChatOnline(false);}
 }, []);
+useEffect(() => { const el = chatLogRef.current; if (el) el.scrollTop = el.scrollHeight; }, [chat]);
 useEffect(() => {
 void refreshChat();
 const t = setInterval(() => void refreshChat(), 2500);
@@ -260,18 +262,20 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
             go: () => { selectEpScene(e.id, sc.id); setShotId(s.id); setTab("shots"); } })) },
     ];
 
+    const lastMsg = chat[chat.length - 1];
+    const awaiting = chatOnline === true && lastMsg?.role === "user";
+    const awaitingLong = awaiting && Date.now() / 1000 - lastMsg.ts > 60;
+
     return (
         <div className="everscript-root">
             <header className="es-topbar">
                 <div className="es-brand">EverScript <span>剧本台</span></div>
-                <div className="es-crumb">Everboard /</div>
                 <input className="es-proj-name" value={project.name} aria-label="项目名"
                     onChange={(e) => mutate((p) => { p.name = e.target.value; })} />
                 {ep && <span className={badgeCls(ep.status)}>第 {ep.no} 集《{ep.title}》{STATUS_LABEL[ep.status]}</span>}
                 <div className="es-spacer" />
                 <div className="es-conn"><span className={`es-dot${chatOnline ? "" : " es-off"}`} />
                     Cooper {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "队列离线"}</div>
-                <div className="es-conn"><span className="es-dot es-off" />DeepSeek 未接入（V2）</div>
                 <button onClick={loadSample}>载入示例</button>
                 <button onClick={() => importRef.current?.click()}><Upload size={13} />导入</button>
                 <input ref={importRef} type="file" accept=".md,.markdown,.json,.everscript" className="es-hidden"
@@ -296,6 +300,18 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         {st.gate && <span className="es-gate">审阅门</span>}
                     </span>
                 ))}
+                <div className="es-tabs">
+                    {([["script", "剧本"], ["shots", "分镜"], ["assets", "资产"], ["board", "制片看板"]] as [Tab, string][]).map(([t, label]) => (
+                        <button key={t} className={`es-tab${tab === t ? " es-active" : ""}`} onClick={() => setTab(t)}>
+                            {label}{t === "shots" && <span className="es-cnt">{scene?.shots.length ?? 0} 镜</span>}
+                            {t === "assets" && <span className="es-cnt">{project.assets.length}</span>}
+                        </button>
+                    ))}
+                    {tab === "shots" && scene && <button onClick={addShot}><Plus size={13} />加镜</button>}
+                    {tab === "assets" && (Object.keys(ASSET_KIND_LABEL) as AssetKind[]).map((k) => (
+                        <button key={k} onClick={() => addAsset(k)}><Plus size={12} />{ASSET_KIND_LABEL[k].split(" ")[0]}</button>
+                    ))}
+                </div>
             </nav>
 
             <div className="es-main">
@@ -317,38 +333,29 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         </div>
                     ))}
                     {ep && <button style={{ margin: "6px 8px" }} onClick={addScene}><Plus size={12} />加场</button>}
-                    <hr />
-                    <div className="es-sec">资产库（引用，不复制）</div>
-                    {(Object.keys(ASSET_KIND_LABEL) as AssetKind[]).map((k) => (
-                        <div className="es-arow" key={k}><span>{ASSET_KIND_LABEL[k]}</span>
-                            <b>{project.assets.filter((a) => a.kind === k).length}</b></div>
-                    ))}
-                    <hr />
-                    <div className="es-sec">待我拍板</div>
-                    <div className="es-arow"><span>待审镜 / 资产 / 对照稿</span><b className="es-gold">{pendingCount}</b></div>
-                    <div className="es-arow"><span>需复核镜</span>
-                        <b className="es-gold">{shotsAll.filter(({ shot: s }) => s.needsReview).length}</b></div>
-                    {project.history.length > 0 && <>
-                        <hr /><div className="es-sec">最近变更</div>
-                        {project.history.slice(0, 6).map((h, i) => (
-                            <div className="es-arow" key={i}><span>{h.what}</span></div>))}
-                    </>}
+                    <details className="es-fold">
+                        <summary>资产 {project.assets.length} · 待拍板 <b className="es-gold">{pendingCount}</b>
+                            {shotsAll.some(({ shot: s }) => s.needsReview) &&
+                                <> · 需复核 <b className="es-gold">{shotsAll.filter(({ shot: s }) => s.needsReview).length}</b></>}
+                        </summary>
+                        <div className="es-sec" style={{ paddingTop: 10 }}>资产库（引用，不复制）</div>
+                        {(Object.keys(ASSET_KIND_LABEL) as AssetKind[]).map((k) => (
+                            <div className="es-arow" key={k}><span>{ASSET_KIND_LABEL[k]}</span>
+                                <b>{project.assets.filter((a) => a.kind === k).length}</b></div>
+                        ))}
+                        <div className="es-sec" style={{ paddingTop: 10 }}>待我拍板</div>
+                        <div className="es-arow"><span>待审镜 / 资产 / 对照稿</span><b className="es-gold">{pendingCount}</b></div>
+                        <div className="es-arow"><span>需复核镜</span>
+                            <b className="es-gold">{shotsAll.filter(({ shot: s }) => s.needsReview).length}</b></div>
+                        {project.history.length > 0 && <>
+                            <div className="es-sec" style={{ paddingTop: 10 }}>最近变更</div>
+                            {project.history.slice(0, 6).map((h, i) => (
+                                <div className="es-arow" key={i}><span>{h.what}</span></div>))}
+                        </>}
+                    </details>
                 </aside>
 
                 <section className="es-center">
-                    <div className="es-tabs">
-                        {([["script", "剧本"], ["shots", "分镜"], ["assets", "资产"], ["board", "制片看板"]] as [Tab, string][]).map(([t, label]) => (
-                            <button key={t} className={`es-tab${tab === t ? " es-active" : ""}`} onClick={() => setTab(t)}>
-                                {label}{t === "shots" && <span className="es-cnt">{scene?.shots.length ?? 0} 镜</span>}
-                                {t === "assets" && <span className="es-cnt">{project.assets.length}</span>}
-                            </button>
-                        ))}
-                        <div className="es-spacer" />
-                        {tab === "shots" && scene && <button onClick={addShot}><Plus size={13} />加镜</button>}
-                        {tab === "assets" && (Object.keys(ASSET_KIND_LABEL) as AssetKind[]).map((k) => (
-                            <button key={k} onClick={() => addAsset(k)}><Plus size={12} />{ASSET_KIND_LABEL[k].split(" ")[0]}</button>
-                        ))}
-                    </div>
                     <div className="es-work">
                         {!loaded && <div className="es-empty">加载中…</div>}
                         {loaded && !ep && <div className="es-empty">还没有集。点左上「加集」，或「载入示例」看《归途》第 1 集示例，或导入 Markdown 大纲。</div>}
@@ -613,15 +620,29 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     重启 Everboard 后再回来发话；仍离线就看服务日志里
                                     「EverScript 对话队列」几行。管理功能不受影响。</p>
                             )}
-                            <div className="es-chat-log">
+                            <div className="es-chat-log" ref={chatLogRef}>
                                 {chat.length === 0 && chatOnline && <div className="es-empty">暂无消息。发一句试试，自动带当前镜上下文。</div>}
-                                {chat.slice(-30).map((m) => (
-                                    <div key={m.id} className={`es-msg${m.role === "user" ? " es-me" : ""}`}>
-                                        <div className="es-who2">{m.role === "user" ? "你" : "Cooper"}
-                                            {m.context && <span className="es-ctx"> · {m.context}</span>}</div>
-                                        {m.text}
+                                {chat.slice(-30).map((m, i, arr) => {
+                                    const prev = arr[i - 1];
+                                    const showCtx = m.role === "user" && m.context &&
+                                        !(prev?.role === "user" && prev.context === m.context);
+                                    const showName = m.role !== "user" && prev?.role === "user";
+                                    return (
+                                        <div key={m.id} className={`es-msg-row${m.role === "user" ? " es-me" : ""}`}>
+                                            {showCtx && <div className="es-ctx">{m.context}</div>}
+                                            {showName && <div className="es-who2">Cooper</div>}
+                                            <div className="es-msg">{m.text}</div>
+                                        </div>
+                                    );
+                                })}
+                                {awaiting && (
+                                    <div className="es-msg-row">
+                                        <div className="es-who2">Cooper</div>
+                                        <div className="es-msg es-typing">{awaitingLong
+                                            ? "回复有点慢，可能 Cooper 那边正忙或通道断了；消息还在队列里，连上会自动回。"
+                                            : "Cooper 正在回复…"}</div>
                                     </div>
-                                ))}
+                                )}
                             </div>
                             <div className="es-chat-in">
                                 <input value={chatInput} placeholder={`跟 Cooper 说…（自动带 ${contextLabel}）`}

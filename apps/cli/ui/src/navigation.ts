@@ -1,4 +1,4 @@
-import { FileText, Home, Images, Maximize2, Send, Settings } from "lucide-react";
+import { FileText, Home, Images, Maximize2, Send } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -26,10 +26,5 @@ export const navigationTools = [
         slug: "accounts",
         label: "发布账号",
         icon: Send,
-    },
-    {
-        slug: "config",
-        label: "配置",
-        icon: Settings,
     },
 ] as const;
