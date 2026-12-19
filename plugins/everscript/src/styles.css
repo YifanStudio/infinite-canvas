@@ -426,3 +426,134 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-menu button:focus-visible{outline:2px solid var(--es-gold);outline-offset:-2px}
 .es-menu-sep{height:1px;background:var(--es-soft);margin:6px 4px}
 @media (prefers-reduced-motion:reduce){.es-menu{animation:none}}
+
+/* 1.3.0 对话多会话：顶部当前会话下拉 + 新对话，历史列表左对齐行。
+   沿用统一 token：宿主语义色分层、灯笼金只作选中/未读信号、圆角菜单 14/行 11、
+   动效 160ms 强 ease-out 从触发点浮现、按压 scale(.98)、焦点金环。 */
+.es-sess-row{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.es-sess-wrap{position:relative;flex:1;min-width:0}
+.everscript-root .es-sess-cur{display:flex;align-items:center;gap:6px;width:100%;min-width:0;
+    justify-content:flex-start;padding:7px 12px;border-radius:11px;background:var(--es-card2);
+    font-size:13.5px;font-weight:600}
+.everscript-root .es-sess-cur:hover{border-color:var(--es-hover-border)}
+.everscript-root .es-sess-cur:active{transform:scale(.99)}
+.es-sess-cur-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.es-sess-cur .es-chev{flex:none;color:var(--es-weak);transition:transform 160ms cubic-bezier(.22,1,.36,1)}
+.es-sess-cur .es-chev.es-open{transform:rotate(180deg)}
+.everscript-root .es-sess-new{flex:none;padding:7px 14px;border-radius:11px;font-size:13px;color:var(--es-muted)}
+.everscript-root .es-sess-new:hover{color:var(--es-gold);border-color:rgba(232,163,61,.55)}
+.everscript-root .es-sess-new:active{transform:scale(.98)}
+.es-sess-menu{position:absolute;top:calc(100% + 8px);left:0;right:0;z-index:41;max-height:340px;
+    overflow-y:auto;padding:6px;background:var(--es-panel);border:1px solid var(--es-border);
+    border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.45);
+    transform-origin:top left;animation:es-menu-in 160ms cubic-bezier(.22,1,.36,1)}
+.es-sess-menu-head{font-size:11.5px;color:var(--es-weak);letter-spacing:.04em;padding:7px 10px 5px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.es-sess-empty{color:var(--es-muted);font-size:12.5px;padding:8px 10px;margin:0}
+.es-sess-item{display:flex;align-items:center;gap:2px;border-radius:11px;padding:2px}
+.es-sess-item:hover{background:var(--es-hover)}
+.es-sess-item.es-on{background:var(--es-card);box-shadow:inset 0 0 0 1px rgba(232,163,61,.45)}
+.everscript-root .es-sess-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;
+    justify-content:flex-start;border:none!important;border-radius:9px;padding:8px 10px;text-align:left}
+.everscript-root .es-sess-main:active{transform:scale(.99)}
+.es-sess-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    font-size:13.5px;text-align:left}
+.es-sess-item.es-on .es-sess-title{font-weight:600}
+.es-sess-time{flex:none;font-size:11.5px;color:var(--es-weak);font-variant-numeric:tabular-nums}
+.es-sess-dot{position:static;flex:none}
+.everscript-root .es-sess-act{flex:none;border:none!important;padding:6px;border-radius:8px;color:var(--es-weak)}
+.everscript-root .es-sess-act:hover{color:var(--es-fg);background:var(--es-hover)}
+.es-sess-rename{flex:1;min-width:0;border-radius:9px!important;padding:7px 10px!important}
+.es-sess-confirm{flex:1;display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12.5px;color:var(--es-muted)}
+.es-sess-confirm button{padding:4px 10px;border-radius:8px;font-size:12px}
+.everscript-root .es-sess-confirm .es-danger{color:var(--es-red);border-color:rgba(217,123,108,.5)}
+.es-sess-cur:focus-visible,.es-sess-new:focus-visible,.es-sess-main:focus-visible,
+.es-sess-act:focus-visible{outline:2px solid var(--es-gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.es-sess-menu{animation:none}.es-sess-cur .es-chev{transition:none}}
+
+/* 对话滚动策略：上翻看历史不被新回复拽走，只亮回到底部按钮 */
+.es-chat-log-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.everscript-root .es-back-bottom{position:absolute;right:16px;bottom:14px;z-index:5;
+    padding:7px 14px;border-radius:999px;background:var(--es-panel);font-size:12.5px;
+    color:var(--es-gold);border-color:rgba(232,163,61,.55);
+    box-shadow:0 10px 28px rgba(0,0,0,.4);animation:es-pop 160ms cubic-bezier(.22,1,.36,1)}
+.everscript-root .es-back-bottom:active{transform:scale(.98)}
+.es-back-bottom:focus-visible{outline:2px solid var(--es-gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.everscript-root .es-back-bottom{animation:none}}
+
+/* 剧本编辑区铺满中栏：全宽全高、长文字号行距、滚动只在编辑区内且细滚动条。
+   分镜卡/资产网格/看板四列本就铺满中栏，无窄卡问题。 */
+.es-script{max-width:none;margin:0;height:100%;display:flex;flex-direction:column;
+    padding:22px 28px;border-radius:18px}
+.es-script .es-slug{font-size:15px;margin-bottom:12px}
+.everscript-root .es-script textarea{flex:1;min-height:0;resize:none;
+    font-size:15px;line-height:1.9;padding:18px 20px;border-radius:14px;
+    scrollbar-width:thin;scrollbar-color:var(--es-border) transparent}
+.everscript-root .es-script textarea::-webkit-scrollbar{width:6px}
+.everscript-root .es-script textarea::-webkit-scrollbar-thumb{background:var(--es-border);border-radius:999px}
+.everscript-root .es-script textarea::-webkit-scrollbar-track{background:transparent}
+.es-script .es-note{margin:12px 0 0}
+.es-script .es-row{margin-top:10px}
+
+/* 右栏可拖上限放宽 min(760px,50vw)，中栏最小宽保底 */
+.es-right{max-width:min(760px,50vw)}
+
+/* 长消息折叠 + 结构化待审卡提示 */
+.everscript-root .es-msg-fold{display:flex;margin-top:8px;padding:4px 12px;border-radius:999px;
+    font-size:12px;color:var(--es-gold);border-color:rgba(232,163,61,.5);background:transparent}
+.es-msg-row.es-me .es-msg-fold{color:#5C3D05;border-color:rgba(92,61,5,.45)}
+.es-action-note{font-size:11.5px;color:var(--es-gold);padding:0 4px}
+.es-action-err{font-size:11.5px;color:var(--es-red);padding:0 4px;max-width:85%}
+.es-msg-fold:focus-visible{outline:2px solid var(--es-gold);outline-offset:2px}
+
+/* @ 选择器 + 提及芯片 + 快捷键说明 */
+.es-chat-in{position:relative}
+.es-at-menu{position:absolute;left:12px;right:12px;bottom:calc(100% + 6px);z-index:42;
+    max-height:320px;overflow-y:auto;padding:6px;background:var(--es-panel);
+    border:1px solid var(--es-border);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.45);
+    transform-origin:bottom left;animation:es-pop 160ms cubic-bezier(.22,1,.36,1)}
+.everscript-root .es-at-item{display:flex;align-items:flex-start;gap:10px;width:100%;
+    justify-content:flex-start;text-align:left;border:none!important;border-radius:11px;
+    padding:8px 10px;white-space:normal}
+.everscript-root .es-at-item.es-on{background:var(--es-card);box-shadow:inset 0 0 0 1px rgba(232,163,61,.5)}
+.es-at-group{flex:none;font-size:11px;color:var(--es-gold);padding-top:2px;min-width:64px}
+.es-at-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;text-align:left}
+.es-at-main b{font-size:13px}
+.es-at-main small{color:var(--es-muted);font-size:11.5px;line-height:1.5}
+.es-at-foot{font-size:11px;color:var(--es-weak);padding:6px 10px 4px}
+.es-mentions{display:inline-flex;flex-wrap:wrap;gap:6px;margin:0 0 8px 8px;vertical-align:top}
+.es-mention-chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--es-gold);
+    border:1px solid rgba(232,163,61,.55);border-radius:999px;padding:2px 6px 2px 10px}
+.es-keys-backdrop{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.45);
+    display:flex;align-items:center;justify-content:center}
+.es-keys{width:min(520px,92vw);max-height:86vh;overflow-y:auto;background:var(--es-panel);
+    border:1px solid var(--es-border);border-radius:18px;padding:20px 22px;
+    box-shadow:0 24px 64px rgba(0,0,0,.5);animation:es-pop 160ms cubic-bezier(.22,1,.36,1)}
+.es-keys-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.es-keys-head b{font-size:16px}
+.es-keys-row{display:flex;gap:14px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--es-soft)}
+.es-keys-row kbd{flex:none;min-width:150px;font:12px ui-monospace,monospace;color:var(--es-gold);
+    background:var(--es-card2);border:1px solid var(--es-border);border-radius:8px;padding:4px 8px;text-align:center}
+.es-keys-row span{font-size:13px;color:var(--es-muted);line-height:1.6}
+@media (prefers-reduced-motion:reduce){.es-at-menu,.es-keys{animation:none}}
+
+/* Ctrl/Shift 多选集场镜：选中态 + 顺序序号 */
+.es-ep.es-multi,.es-scene.es-multi{background:var(--es-card);box-shadow:inset 0 0 0 1px rgba(232,163,61,.55)}
+.es-shot.es-multi{border-color:rgba(232,163,61,.65);box-shadow:0 0 0 1px rgba(232,163,61,.45)}
+.es-multi-no{flex:none;display:inline-flex;align-items:center;justify-content:center;
+    width:18px;height:18px;border-radius:50%;background:var(--es-gold);color:#241A08;
+    font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
+
+/* 删除：悬停删除按钮 + 确认弹窗 */
+.everscript-root .es-del-btn{flex:none;border:none!important;padding:4px;border-radius:7px;
+    color:var(--es-weak);opacity:0;transition:opacity 140ms,color 140ms}
+.es-ep:hover .es-del-btn,.es-scene:hover .es-del-btn,.es-shot:hover .es-del-btn,
+.es-acard:hover .es-del-btn,.es-ver:hover .es-del-btn,.es-del-btn:focus-visible{opacity:1}
+.everscript-root .es-del-btn:hover{color:var(--es-red);background:var(--es-hover)}
+.everscript-root .es-danger-btn{color:var(--es-red);border-color:rgba(217,123,108,.5)}
+.everscript-root .es-danger-solid{background:var(--es-red);color:#FFF5F2;border-color:var(--es-red);font-weight:600}
+.everscript-root .es-danger-solid:disabled{opacity:.45}
+.es-confirm{width:min(460px,92vw)}
+.es-confirm-body{color:var(--es-muted);font-size:13.5px;line-height:1.75;margin:0}
+.es-confirm-locked{display:flex;gap:8px;align-items:center;margin-top:14px;font-size:13px;
+    color:var(--es-gold);cursor:pointer}

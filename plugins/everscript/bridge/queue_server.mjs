@@ -60,13 +60,20 @@ const server = http.createServer((req, res) => {
       const data = JSON.parse(buf || '{}');
       const rows = load();
       if (req.url === '/send') {
+        // session/project 为多会话附加标识（向后兼容：旧客户端不带也能发，
+        // 插件侧按老历史迁移）；hook 回复契约不变，仍只 POST /reply。
         const row = {id: crypto.randomBytes(4).toString('hex'), role: 'user',
-          text: data.text || '', context: data.context || '', ts: Date.now() / 1000, handled: false};
+          text: data.text || '', context: data.context || '', ts: Date.now() / 1000, handled: false,
+          ...(data.session ? {session: data.session} : {}),
+          ...(data.project ? {project: data.project} : {})};
         rows.push(row); save(rows); return json(200, row);
       }
-      rows.forEach(r => { if (r.id === data.reply_to) r.handled = true; });
+      let origin = null;
+      rows.forEach(r => { if (r.id === data.reply_to) { r.handled = true; origin = r; } });
       const row = {id: crypto.randomBytes(4).toString('hex'), role: 'assistant',
-        text: data.text || '', reply_to: data.reply_to || '', ts: Date.now() / 1000};
+        text: data.text || '', reply_to: data.reply_to || '', ts: Date.now() / 1000,
+        ...(origin?.session ? {session: origin.session} : {}),
+        ...(origin?.project ? {project: origin.project} : {})};
       rows.push(row); save(rows); return json(200, row);
     });
     return;

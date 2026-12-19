@@ -32,11 +32,22 @@ export interface Asset {
     source?: { projectId: string; nodeId: string; storageKey: string };
     updatedAt: string;
 }
-/** 待审对照稿：AI/对话产物先进这里，Liu 批准才落到目标镜的提示词新版本。 */
+/** 结构化写回待审卡：对话回复附 everscript-actions 标记块解析落卡，批准才进正文。 */
+export type PendingAction =
+    | { type: "shots"; episodeNo: string; sceneNo: string;
+        shots: { no: string; shotSize: string; camera: string; durationSec: number;
+            action: string; dialogue: string; scriptText: string; assets: string[] }[] }
+    | { type: "script"; episodeNo: string; sceneNo: string; text: string }
+    | { type: "asset"; kind: AssetKind; name: string; summary: string; detail: string }
+    | { type: "prompt"; shotNo: string; kind: PromptKind; text: string };
+
+/** 待审对照稿：AI/对话产物先进这里，Liu 批准才落正文（提示词新版本/镜卡/剧本/资产）。 */
 export interface PendingDraft {
     id: string; author: string; createdAt: string; context: string;
     targetShotId?: string; promptKind?: PromptKind; text: string;
     state: "pending" | "approved" | "rejected";
+    action?: PendingAction; sourceMsgId?: string;
+    targetEpId?: string; targetSceneId?: string;
 }
 export interface ScriptProject {
     schemaVersion: 1; id: string; name: string; updatedAt: string;

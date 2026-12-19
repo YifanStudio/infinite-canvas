@@ -1,7 +1,7 @@
 // EverScript 剧本台页面：集/场/镜管理、审阅门与定版锁、资产引用、看板、
 // 右侧对话栏直连本机队列服务（127.0.0.1:18741，Cooper hook 轮询回复）。
 import { useCallback, useEffect, useMemo, useRef, useState} from "react";
-import { ArrowLeft, BookOpenText, Home, Menu, Check, ChevronRight, Copy, Cpu, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Search, Send, Sparkles, Trash2, Undo2, Upload, X} from "lucide-react";
+import { ArrowDown, ArrowLeft, BookOpenText, Home, Menu, Check, ChevronDown, ChevronRight, Copy, Cpu, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Pencil, Plus, Search, Send, Sparkles, SquarePen, Trash2, Undo2, Upload, X} from "lucide-react";
 import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
@@ -10,6 +10,8 @@ sampleProject, uid, unfinalizedRefs, validateProject,
 type Asset, type AssetKind, type PromptKind, type ScriptProject, type Shot, type Status,
 } from "../core/model";
 import { COOPER, PERMISSION_LABEL, contactsSignature, loadContacts, type Contact } from "../core/contacts";
+import { ACTION_LABEL, ACTIONS_PROTOCOL_HINT, actionSummary, parseActions } from "../core/actions";
+import type { PendingAction } from "../core/model";
 import { SKILL_GROUPS, type SkillItem } from "../core/skills";
 
 export const SCRIPT_DOMAIN = "script";
@@ -32,8 +34,26 @@ type Tab = "script" | "shots" | "assets" | "board";
 type AssetSort = "refs" | "status" | "recent";
 const ASSET_SORT_LABEL: Record<AssetSort, string> = { refs: "常用", status: "状态", recent: "最近修改" };
 const STATUS_RANK: Record<Status, number> = { review: 0, draft: 1, locked: 2, void: 3 };
-interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean}
+interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean;
+    session?: string; project?: string; reply_to?: string}
+// 多会话：按「剧本项目 × 对话对象」隔离，插件本地存档；队列消息带 session/project
+// 标识（向后兼容的附加字段），回复按 reply_to 落回原会话，不串话。
+interface ChatSession { id: string; projectId: string; contactId: string; title: string;
+    titleAuto: boolean; legacy?: boolean; createdAt: number; updatedAt: number; messages: ChatMsg[] }
+const SESSIONS_KEY = "everscript:chat-sessions";
 const EMPTY_CHAT: ChatMsg[] = [];
+const sessionTitleFrom = (text: string) => {
+    const clean = text.replace(/【[^】]*】/g, "").replace(/\s+/g, " ").trim();
+    return clean ? (clean.length > 18 ? `${clean.slice(0, 18)}…` : clean) : "新对话";
+};
+const relTime = (ts: number) => {
+    const diff = Date.now() / 1000 - ts;
+    if (diff < 60) return "刚刚";
+    if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+    const d = new Date(ts * 1000);
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+};
 
 const badgeCls = (s: Status) => `es-badge${s === "review"? " es-review": s === "locked"? " es-locked": s === "void"? " es-warn": ""}`;
 function download(name: string, text: string, type = "text/plain;charset=utf-8") {
@@ -81,10 +101,109 @@ try { return localStorage.getItem("everscript:chat-target") || "cooper";} catch 
 });
 const enabledContacts = contacts.filter((c) => c.enabled);
 const chatTarget = enabledContacts.find((c) => c.id === chatTargetId)?? COOPER;
-const [threads, setThreads] = useState<Record<string, ChatMsg[]>>({});
+const [sessions, setSessions] = useState<ChatSession[]>([]);
+const [activeSession, setActiveSession] = useState<Record<string, string>>({});
+const [sessionsLoaded, setSessionsLoaded] = useState(false);
+const [sessMenuOpen, setSessMenuOpen] = useState(false);
+const [renameId, setRenameId] = useState<string | null>(null);
+const [renameText, setRenameText] = useState("");
+const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+const [deletedSessions, setDeletedSessions] = useState<string[]>([]);
+const deletedSessionsRef = useRef<string[]>([]); deletedSessionsRef.current = deletedSessions;
+const [expandedMsgs, setExpandedMsgs] = useState<Record<string, boolean>>({});
+interface Mention { type: "review" | "skill" | "asset" | "scene" | "shot"; id: string; label: string }
+const [mentions, setMentions] = useState<Mention[]>([]);
+const [atOpen, setAtOpen] = useState(false);
+const [atQuery, setAtQuery] = useState("");
+const [atIndex, setAtIndex] = useState(0);
+const [showKeys, setShowKeys] = useState(false);
+const [confirmDelete, setConfirmDelete] = useState<null | {
+    title: string; body: string; locked: boolean; run: () => void }>(null);
+const [confirmLockedOk, setConfirmLockedOk] = useState(false);
+// Ctrl/Cmd+点击多选集/场/镜（Shift 连选区间），按点击顺序进对话上下文
+interface MultiSel { type: "ep" | "scene" | "shot"; id: string; label: string }
+const [multiSel, setMultiSel] = useState<MultiSel[]>([]);
+const multiAnchorRef = useRef<Record<string, string>>({});
+const multiOrder = (type: MultiSel["type"], id: string) =>
+    multiSel.findIndex((m) => m.type === type && m.id === id);
+const toggleMulti = (item: MultiSel) => setMultiSel((prev) =>
+    prev.some((m) => m.type === item.type && m.id === item.id)
+        ? prev.filter((m) => !(m.type === item.type && m.id === item.id))
+        : [...prev, item]);
+const rangeMulti = (items: MultiSel[], anchorId: string | undefined, targetId: string) => {
+    const a = items.findIndex((m) => m.id === anchorId);
+    const b = items.findIndex((m) => m.id === targetId);
+    if (a < 0 || b < 0) { const hit = items[b]; if (hit) toggleMulti(hit); return; }
+    const slice = items.slice(Math.min(a, b), Math.max(a, b) + 1);
+    setMultiSel((prev) => [...prev, ...slice.filter((m) =>
+        !prev.some((x) => x.type === m.type && x.id === m.id))]);
+};
 const [online, setOnline] = useState<Record<string, boolean | null>>({});
-const chat = threads[chatTarget.id]?? EMPTY_CHAT;
+const scopeKey = `${project.id}|${chatTarget.id}`;
+const scopeSessions = sessions
+    .filter((s) => s.projectId === project.id && s.contactId === chatTarget.id)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+const curSession = scopeSessions.find((s) => s.id === activeSession[scopeKey]) ?? scopeSessions[0] ?? null;
+const chat = curSession?.messages ?? EMPTY_CHAT;
 const chatOnline = online[chatTarget.id]?? null;
+const sessionsRef = useRef(sessions); sessionsRef.current = sessions;
+const sessionsLoadedRef = useRef(false);
+useEffect(() => {
+    if (!sessMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSessMenuOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+}, [sessMenuOpen]);
+const pickSession = (id: string) => {
+    setActiveSession((prev) => ({ ...prev, [scopeKey]: id }));
+    setSessMenuOpen(false); setRenameId(null); setConfirmDeleteId(null); setShowStarters(false);
+};
+const newSession = () => {
+    if (curSession && curSession.messages.length === 0) { setSessMenuOpen(false); return; }
+    const s: ChatSession = { id: uid(), projectId: project.id, contactId: chatTarget.id,
+        title: "新对话", titleAuto: true, createdAt: Date.now() / 1000,
+        updatedAt: Date.now() / 1000, messages: [] };
+    setSessions((prev) => [...prev, s]);
+    setActiveSession((prev) => ({ ...prev, [scopeKey]: s.id }));
+    setSessMenuOpen(false); setShowStarters(false);
+};
+const ensureSession = (contactId = chatTarget.id): ChatSession => {
+    const key = `${project.id}|${contactId}`;
+    const existing = sessionsRef.current
+        .filter((s) => s.projectId === project.id && s.contactId === contactId)
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+    const cur = existing.find((s) => s.id === activeSession[key]) ?? existing[0];
+    if (cur) return cur;
+    const s: ChatSession = { id: uid(), projectId: project.id, contactId,
+        title: "新对话", titleAuto: true, createdAt: Date.now() / 1000,
+        updatedAt: Date.now() / 1000, messages: [] };
+    setSessions((prev) => [...prev, s]);
+    setActiveSession((prev) => ({ ...prev, [key]: s.id }));
+    return s;
+};
+const appendToSession = (sessionId: string, msg: ChatMsg, titleHint?: string) => {
+    setSessions((prev) => prev.map((s) => s.id !== sessionId ? s : {
+        ...s,
+        title: s.titleAuto && s.messages.length === 0 && titleHint ? sessionTitleFrom(titleHint) : s.title,
+        updatedAt: Math.max(s.updatedAt, msg.ts),
+        messages: s.messages.some((m) => m.id === msg.id) ? s.messages : [...s.messages, msg],
+    }));
+};
+const renameSession = (id: string) => {
+    const title = renameText.trim(); if (!title) { setRenameId(null); return; }
+    setSessions((prev) => prev.map((s) => s.id === id ? { ...s, title, titleAuto: false } : s));
+    setRenameId(null);
+};
+const deleteSession = (id: string) => {
+    // 墓碑：队列里旧消息还在，轮询不得把已删会话复活
+    setDeletedSessions((prev) => prev.includes(id) ? prev : [...prev, id]);
+    setSessions((prev) => prev.filter((s) => s.id !== id));
+    setConfirmDeleteId(null);
+    if (curSession?.id === id) {
+        const next = scopeSessions.find((s) => s.id !== id);
+        setActiveSession((prev) => ({ ...prev, [scopeKey]: next?.id ?? "" }));
+    }
+};
 const [chatInput, setChatInput] = useState("");
 const [toolPanel, setToolPanel] = useState<null | "skills" | "models">(null);
 const [showStarters, setShowStarters] = useState(false);
@@ -135,13 +254,13 @@ setRightTab(t);
 try { localStorage.setItem("everscript:right-tab", t);} catch { /* 偏好不可写只影响下次 */ }
 };
 useEffect(() => {
-if (rightTab === "chat") setSeenChat((prev) => ({...prev, [chatTarget.id]: chat.length}));
-}, [chat, rightTab, chatTarget.id]);
-const contactUnread = (c: Contact) => {
-const msgs = threads[c.id]?? [];
-return msgs.length > (seenChat[c.id]?? 0) && msgs[msgs.length - 1]?.role !== "user"
-&& !(rightTab === "chat" && c.id === chatTarget.id);
-};
+if (rightTab === "chat" && curSession)
+    setSeenChat((prev) => prev[curSession.id] === chat.length ? prev : {...prev, [curSession.id]: chat.length});
+}, [chat, rightTab, curSession]);
+const sessionUnread = (s: ChatSession) => s.messages.length > (seenChat[s.id]?? 0)
+    && s.messages[s.messages.length - 1]?.role !== "user"
+    && !(rightTab === "chat" && curSession?.id === s.id);
+const contactUnread = (c: Contact) => sessions.some((s) => s.contactId === c.id && sessionUnread(s));
 const chatUnread = contacts.some(contactUnread);
 const [rightCollapsed, setRightCollapsed] = useState(() => {
 try { return localStorage.getItem("everscript:right-collapsed") === "1";} catch { return false;}
@@ -150,14 +269,23 @@ const toggleRight = () => setRightCollapsed((v) => {
 try { localStorage.setItem("everscript:right-collapsed", v ? "0" : "1");} catch { /* 同上 */ }
 return !v;
 });
+// 右栏可拖上限 min(760px, 窗口 50%)，同时保中栏最小可用宽 520px（左栏 252px）。
+const rightMaxWidth = () => Math.max(320,
+    Math.min(760, window.innerWidth * 0.5, window.innerWidth - 252 - 520));
 const [rightWidth, setRightWidth] = useState(() => {
-try { const v = Number(localStorage.getItem("everscript:right-width")); return v >= 320 && v <= 560? v: 384;}
+try { const v = Number(localStorage.getItem("everscript:right-width")); return v >= 320 && v <= 760? v: 384;}
 catch { return 384;}
 });
+useEffect(() => {
+    const clamp = () => setRightWidth((w) => Math.min(w, rightMaxWidth()));
+    clamp();
+    window.addEventListener("resize", clamp);
+    return () => window.removeEventListener("resize", clamp);
+}, []);
 const dragRightEdge = (e: React.PointerEvent) => {
 e.preventDefault();
 const box = rightRef.current?.getBoundingClientRect(); if (!box) return;
-const maxW = Math.min(560, window.innerWidth * 0.4);
+const maxW = rightMaxWidth();
 const move = (ev: PointerEvent) => {
 const w = Math.round(Math.min(maxW, Math.max(320, box.right - ev.clientX)));
 setRightWidth(w);
@@ -186,7 +314,14 @@ initial = validateProject(snap?.value);
 } catch { projectDataOk.current = false;}
 if (!initial) initial = validateProject(await ctx.storage.get(AUTOSAVE_KEY).catch(() => null));
 const lib = await ctx.storage.get<{ projects: unknown[]; archived?: Record<string, boolean> }>(LIBRARY_KEY).catch(() => null);
+const sessStore = await ctx.storage.get<{ sessions: ChatSession[]; active: Record<string, string>; deleted?: string[] }>(SESSIONS_KEY).catch(() => null);
 if (cancelled) return;
+if (Array.isArray(sessStore?.sessions)) {
+    setSessions(sessStore.sessions.filter((s) => s && s.id && Array.isArray(s.messages)));
+    setActiveSession(sessStore.active ?? {});
+    if (Array.isArray(sessStore.deleted)) setDeletedSessions(sessStore.deleted);
+}
+sessionsLoadedRef.current = true; setSessionsLoaded(true);
 const libProjects = (lib?.projects ?? []).map((x) => validateProject(x)).filter((x): x is ScriptProject => !!x);
 // 老单项目数据迁移为第一部剧，不丢数据；库里已有则以库为准。
 const list = libProjects.length ? libProjects : [initial ?? createProject("未命名项目")];
@@ -220,6 +355,56 @@ if (!loaded) return;
 const t = setTimeout(() => void persist(project), 600);
 return () => clearTimeout(t);
 }, [projects, archived, project, loaded, persist]);
+useEffect(() => {
+if (!sessionsLoaded) return;
+const t = setTimeout(() => {
+    void ctx.storage.set(SESSIONS_KEY, { sessions, active: activeSession, deleted: deletedSessions }).catch(() => {});
+}, 500);
+return () => clearTimeout(t);
+}, [sessions, activeSession, deletedSessions, sessionsLoaded, ctx]);
+// 结构化写回：助手回复带 everscript-actions 标记块 → 解析落待审卡（按消息去重，
+// 驳回后不重建）；只读权限联系人回复只展示不落卡。任何 AI 不能定版。
+useEffect(() => {
+    if (!loaded || !sessionsLoaded) return;
+    const additions = new Map<string, { author: string; context: string;
+        action: PendingAction; sourceMsgId: string }[]>();
+    for (const s of sessions) {
+        const contact = contacts.find((c) => c.id === s.contactId);
+        if (contact?.permission === "read") continue;
+        const proj = projectsRef.current.find((p) => p.id === s.projectId);
+        if (!proj) continue;
+        for (const m of s.messages) {
+            if (m.role === "user" || !m.text.includes("everscript-actions")) continue;
+            if (proj.pendingDrafts.some((d) => d.sourceMsgId === m.id)) continue;
+            const { actions } = parseActions(m.text);
+            if (!actions.length) continue;
+            const list = additions.get(s.projectId) ?? [];
+            for (const action of actions)
+                list.push({ author: contact?.name ?? "文本模型", context: m.context ?? s.title,
+                    action, sourceMsgId: m.id });
+            additions.set(s.projectId, list);
+        }
+    }
+    if (!additions.size) return;
+    setProjects((prev) => prev.map((p) => {
+        const list = additions.get(p.id); if (!list) return p;
+        const next: ScriptProject = JSON.parse(JSON.stringify(p));
+        for (const item of list) {
+            if (next.pendingDrafts.some((d) => d.sourceMsgId === item.sourceMsgId
+                && JSON.stringify(d.action) === JSON.stringify(item.action))) continue;
+            next.pendingDrafts.push({ id: uid(), author: item.author, createdAt: now(),
+                context: item.context, text: actionSummary(item.action), state: "pending",
+                action: item.action, sourceMsgId: item.sourceMsgId,
+                targetEpId: ep?.id, targetSceneId: scene?.id });
+            logHistory(next, `${item.author} ${ACTION_LABEL[item.action.type]}进待审`);
+        }
+        next.updatedAt = now();
+        return next;
+    }));
+    setNotice("对话回复带结构化产物，已落待审卡，去制片看板逐项通过或驳回");
+    // ep/scene 只作落点兜底，不进依赖避免重复触发
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [sessions, loaded, sessionsLoaded, contacts]);
 // 地址即状态：?project=<id> 直达/刷新恢复对应剧；无参数（左栏点剧本创作）回总览。
 useEffect(() => {
     if (!loaded) return;
@@ -258,6 +443,13 @@ const selectEpScene = (eId: string, sId?: string) => {
 const e = project.episodes.find((x) => x.id === eId);
 const s = e?.scenes.find((x) => x.id === sId)?? e?.scenes[0];
 setEpId(eId); setExpandedEpId(eId); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null);
+// 选场联动右栏详情（上下文胶囊随 scene/shot 派生同步）
+switchRightTab("detail"); if (rightCollapsed) toggleRight();
+};
+// 点镜卡联动：选中该镜 + 右栏详情切到该镜 + 胶囊同步
+const selectShot = (id: string) => {
+setMultiSel([]);
+setShotId(id); switchRightTab("detail"); if (rightCollapsed) toggleRight();
 };
 // 集目录手风琴：点集行展开并选中，再点同一集只收起场列表，当前集/场/镜上下文保留不动。
 const toggleEp = (eId: string) => {
@@ -274,51 +466,155 @@ assetSort === "refs"? refCount(project, b.id) - refCount(project, a.id) || b.upd
 : assetSort === "status"? STATUS_RANK[a.status] - STATUS_RANK[b.status] || refCount(project, b.id) - refCount(project, a.id)
 : b.updatedAt.localeCompare(a.updatedAt));
 
-// ---- 对话栏：每个联系人一条独立队列线程，轮询 /thread 探测连接并取回复 ----
-// 上下文最小化：只带当前集/场/镜标签与 Liu 主动发送/送审的文本，不发全工程。
+// ---- 对话栏：多会话按「项目 × 联系人」隔离，轮询 /thread 探测连接并把新消息
+// 归档进对应会话（消息带 session 标识；回复按 reply_to 回原会话；无标识的老历史
+// 迁移为该联系人在当前项目下的第一个会话）。上下文最小化：只带当前集/场/镜标签
+// 与 Liu 主动发送/送审的文本，不发全工程。
 const contactsRef = useRef(contacts); contactsRef.current = contacts;
+const loadedRef = useRef(false); loadedRef.current = loaded;
+const viewRef = useRef(view); viewRef.current = view;
+const ingestQueue = useCallback((contact: Contact, msgs: ChatMsg[]) => {
+    if (!sessionsLoadedRef.current || !loadedRef.current) return;
+    setSessions((prev) => {
+        const known = new Map<string, string>();
+        for (const s of prev) for (const m of s.messages) known.set(m.id, s.id);
+        const fresh = msgs.filter((m) => !known.has(m.id) && !(m.session && deletedSessionsRef.current.includes(m.session))).sort((a, b) => a.ts - b.ts);
+        if (!fresh.length) return prev;
+        let next = prev.map((s) => ({ ...s, messages: [...s.messages] }));
+        const byId = new Map(next.map((s) => [s.id, s]));
+        const legacySession = () => {
+            let s = next.find((x) => x.legacy && x.contactId === contact.id
+                && x.projectId === projectRef.current.id);
+            if (!s) {
+                s = { id: uid(), projectId: projectRef.current.id, contactId: contact.id,
+                    title: "新对话", titleAuto: true, legacy: true,
+                    createdAt: fresh[0].ts, updatedAt: fresh[0].ts, messages: [] };
+                next = [...next, s]; byId.set(s.id, s);
+            }
+            return s;
+        };
+        for (const m of fresh) {
+            let target = (m.session && byId.get(m.session))
+                || (m.reply_to && byId.get(known.get(m.reply_to) ?? ""))
+                || null;
+            if (!target && m.session && m.project) {
+                // 本地存档丢了但消息带标识：按标识重建会话，不串进别的剧。
+                target = { id: m.session, projectId: m.project, contactId: contact.id,
+                    title: "新对话", titleAuto: true, createdAt: m.ts, updatedAt: m.ts, messages: [] };
+                next = [...next, target]; byId.set(target.id, target);
+            }
+            if (!target) {
+                // 无标识老历史只在进单剧工作台后迁移，落当前剧，不落占位/总览项目。
+                if (viewRef.current !== "desk") continue;
+                target = legacySession();
+            }
+            if (target.titleAuto && target.messages.length === 0 && m.role === "user")
+                target.title = sessionTitleFrom(m.text);
+            target.messages.push(m);
+            target.updatedAt = Math.max(target.updatedAt, m.ts);
+            known.set(m.id, target.id);
+        }
+        return next;
+    });
+}, []);
 const refreshChat = useCallback(async () => {
 await Promise.all(contactsRef.current.map(async (c) => {
 try {
 const r = await fetch(`http://${c.host}/thread`, { signal: AbortSignal.timeout(3000)});
 if (!r.ok) throw new Error(String(r.status));
 const msgs = await r.json() as ChatMsg[];
-setThreads((prev) => ({...prev, [c.id]: msgs}));
+ingestQueue(c, msgs);
 setOnline((prev) => ({...prev, [c.id]: true}));
 } catch { setOnline((prev) => ({...prev, [c.id]: false}));}
 }));
-}, []);
-useEffect(() => { const el = chatLogRef.current; if (el) el.scrollTop = el.scrollHeight; }, [chat, chatTarget.id]);
+}, [ingestQueue]);
+// 自动滚动策略：仅当用户已在底部附近、自己刚发消息或刚切会话时才滚到底；
+// 上翻看历史时新回复只亮「回到底部」按钮，轮询刷新不重置滚动位置。
+const nearBottomRef = useRef(true);
+const forceScrollRef = useRef(true);
+const prevChatRef = useRef<{ session: string; len: number }>({ session: "", len: 0 });
+const [hasNewBelow, setHasNewBelow] = useState(false);
+const scrollChatBottom = () => {
+    const el = chatLogRef.current; if (!el) return;
+    el.scrollTop = el.scrollHeight; nearBottomRef.current = true; setHasNewBelow(false);
+};
+const onChatScroll = () => {
+    const el = chatLogRef.current; if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    nearBottomRef.current = near;
+    if (near) setHasNewBelow(false);
+};
+useEffect(() => {
+    const prev = prevChatRef.current;
+    const sessionChanged = prev.session !== (curSession?.id ?? "");
+    const grew = chat.length > prev.len;
+    prevChatRef.current = { session: curSession?.id ?? "", len: chat.length };
+    if (sessionChanged || forceScrollRef.current || nearBottomRef.current) {
+        forceScrollRef.current = false; scrollChatBottom();
+    } else if (grew) setHasNewBelow(true);
+}, [chat, chatTarget.id, curSession?.id]);
 useEffect(() => {
 void refreshChat();
 const t = setInterval(() => void refreshChat(), 2500);
 return () => clearInterval(t);
-}, [refreshChat, contacts]);
-const postQueue = async (contact: Contact, text: string, context: string) => {
+}, [refreshChat, contacts, sessionsLoaded, loaded]);
+const postQueue = async (contact: Contact, text: string, context: string,
+    session: string, projectId: string): Promise<ChatMsg> => {
 const r = await fetch(`http://${contact.host}/send`, { method: "POST", headers: { "Content-Type": "application/json"},
-body: JSON.stringify({ text, context}), signal: AbortSignal.timeout(5000)});
+body: JSON.stringify({ text, context, session, project: projectId}), signal: AbortSignal.timeout(5000)});
 if (!r.ok) throw new Error(String(r.status));
+return await r.json() as ChatMsg;
 };
 const sendChat = async (override?: string) => {
-const raw = (override ?? chatInput).trim(); if (!raw) return;
-const reviewIntent = !!ep && /(审一下|审稿|送审|帮我审|看看这集|审这集)/.test(raw);
+const raw = (override ?? chatInput).trim(); if (!raw && !mentions.length) return;
+const reviewMention = mentions.find((m) => m.type === "review");
+const reviewIntent = !!ep && (!!reviewMention || /(审一下|审稿|送审|帮我审|看看这集|审这集)/.test(raw));
+const target = reviewMention && reviewMention.id !== "model"
+    ? enabledContacts.find((c) => c.id === reviewMention.id) ?? chatTarget : chatTarget;
+if (reviewMention?.id === "model") { await generateWithModel(reviewIntent); return; }
+const refMentions = mentions.filter((m) => m.type === "asset" || m.type === "scene" || m.type === "shot");
+const refText = refMentions.length
+    ? `\n\n【引用】${refMentions.map((m) => m.label).join("、")}（请结合这些资产/场/镜处理）` : "";
+const multiText = multiSel.length ? "\n\n【多选上下文（按顺序）】\n" + multiSel.map((m, i) => {
+    if (m.type === "ep") {
+        const e = project.episodes.find((x) => x.id === m.id);
+        return e ? `${i + 1}. 第 ${e.no} 集《${e.title}》\n` + e.scenes.map((sc) =>
+            `【${sc.no} ${sc.title}】${sc.script.trim() || "（本场剧本未写）"}`).join("\n") : "";
+    }
+    if (m.type === "scene") {
+        for (const e of project.episodes) {
+            const sc = e.scenes.find((x) => x.id === m.id);
+            if (sc) return `${i + 1}. 【${sc.no} ${sc.title}】\n${sc.script.trim() || "（本场剧本未写）"}\n`
+                + sc.shots.map((sh) => `镜 ${sh.no}（${sh.shotSize} · ${sh.camera} · ${sh.durationSec} 秒）动作：${sh.action}${sh.dialogue ? ` 台词：${sh.dialogue}` : ""}`).join("\n");
+        }
+        return "";
+    }
+    const hit = shotsAll.find(({ shot: s }) => s.id === m.id);
+    return hit ? `${i + 1}. 镜 ${hit.shot.no}（${hit.shot.shotSize} · ${hit.shot.camera} · ${hit.shot.durationSec} 秒）动作：${hit.shot.action}${hit.shot.dialogue ? ` 台词：${hit.shot.dialogue}` : ""}` : "";
+}).filter(Boolean).join("\n\n") : "";
 const reviewBody = reviewIntent && ep ? "\n\n【审稿】请审第 " + ep.no + " 集《" + ep.title + "》，当前停在 " + contextLabel + "。"
     + "按审稿标准给意见：每个人物在场理由、每个反应支点、机制一遍看懂、每场必要性、台词像人说话；"
     + "指出问题并给改法，改稿只作待审建议，不要替我定版。\n\n"
     + ep.scenes.map((sc) => ["【" + sc.no + " " + sc.title + "】", sc.script.trim() || "（本场剧本未写）",
         ...sc.shots.map((sh) => "镜 " + sh.no + "（" + sh.shotSize + " · " + sh.camera + " · " + sh.durationSec + " 秒 · " + STATUS_LABEL[sh.status] + "）动作：" + (sh.action || "未填") + (sh.dialogue ? " 台词：" + sh.dialogue : ""))].join("\n")).join("\n\n") : "";
+const wantsAction = /(拆镜|拆分镜|改剧本|改稿|建资产|新资产|写提示词|提示词)/.test(raw);
 const text = (selSkill
     ? `【技能：${selSkill.name}（${selSkill.cat}）】${selSkill.desc}。请按这个岗位/技能处理下面这件事${selSkill.cat === "导演" ? "（导演点名制：只用这一套）" : ""}，产物只作待审建议。\n${raw}`
-    : raw) + reviewBody;
+    : raw) + refText + multiText + reviewBody + (wantsAction ? `\n\n${ACTIONS_PROTOCOL_HINT}` : "");
+const session = ensureSession(target.id);
+if (target.id !== chatTarget.id) selectContact(target.id);
+forceScrollRef.current = true;
 try {
-await postQueue(chatTarget, text, contextLabel);
+const row = await postQueue(target, text, contextLabel, session.id, project.id);
+appendToSession(session.id, { ...row, session: session.id, project: project.id }, raw);
 if (reviewIntent && ep) mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e && e.status !== "locked") e.status = "review"; },
-    `第 ${ep.no} 集对话送 ${chatTarget.name} 审`);
-if (!override) setChatInput(""); setOnline((prev) => ({...prev, [chatTarget.id]: true})); void refreshChat();
-setNotice(`已发送给 ${chatTarget.name}，回复会落进对话栏（约十几秒）`);
+    `第 ${ep.no} 集对话送 ${target.name} 审`);
+if (!override) { setChatInput(""); setMentions([]); }
+setOnline((prev) => ({...prev, [target.id]: true})); void refreshChat();
+setNotice(`已发送给 ${target.name}，回复会落进对话栏（约十几秒）`);
 } catch {
-setOnline((prev) => ({...prev, [chatTarget.id]: false}));
-setNotice(`${chatTarget.name} 的队列离线，消息没发出去`);
+setOnline((prev) => ({...prev, [target.id]: false}));
+setNotice(`${target.name} 的队列离线，消息没发出去`);
 }
 };
 const openModels = async (cap: ModelCap) => {
@@ -336,7 +632,7 @@ const pickModel = (value: string) => {
     const next = { ...modelSel, [modelCap]: value }; setModelSel(next);
     try { localStorage.setItem("everscript:model-sel", JSON.stringify(next)); } catch { /* 偏好 */ }
 };
-const generateWithModel = async () => {
+const generateWithModel = async (forReview = false) => {
     const prompt = chatInput.trim();
     if (!prompt || generating) return;
     const model = modelSel.text;
@@ -344,12 +640,19 @@ const generateWithModel = async () => {
     setGenerating(true);
     try {
         const { text } = await ctx.models.generateText({
-            prompt: `当前上下文：${contextLabel}。项目《${project.name}》。\n${selSkill ? `按技能「${selSkill.name}（${selSkill.cat}）」处理。\n` : ""}${prompt}\n产物只作待审建议，不要声称已定版。`,
+            prompt: `当前上下文：${contextLabel}。项目《${project.name}》。\n${selSkill ? `按技能「${selSkill.name}（${selSkill.cat}）」处理。\n` : ""}${prompt}${forReview && ep ? `\n\n【审稿】请审第 ${ep.no} 集《${ep.title}》：每个人物在场理由、每个反应支点、机制一遍看懂、每场必要性、台词像人说话；指出问题并给改法，改稿只作待审建议。\n\n` + ep.scenes.map((sc) => `【${sc.no} ${sc.title}】\n${sc.script.trim() || "（本场剧本未写）"}`).join("\n\n") : ""}\n产物只作待审建议，不要声称已定版。\n\n${ACTIONS_PROTOCOL_HINT}`,
             model: model || undefined,
         });
+        const session = ensureSession();
+        appendToSession(session.id, { id: uid(), role: "user", text: prompt,
+            context: contextLabel, ts: Date.now() / 1000 }, prompt);
+        appendToSession(session.id, { id: uid(), role: "assistant", text,
+            context: `文本模型 ${label}`, ts: Date.now() / 1000 + 0.001 });
         mutate((p) => { p.pendingDrafts.push({ id: uid(), author: label, createdAt: now(),
             context: contextLabel, text, state: "pending" }); }, `${label} 出稿转待审对照稿`);
-        setChatInput(""); setToolPanel(null);
+        if (forReview && ep) mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id);
+            if (e && e.status !== "locked") e.status = "review"; }, `第 ${ep.no} 集对话送文本模型审`);
+        setChatInput(""); setMentions([]); setToolPanel(null);
         setNotice(`已用 ${label} 出稿，进待审对照（署名模型名），在制片看板批准或驳回；定版仍由你拍`);
     } catch {
         setNotice("文本模型调用失败：多半是渠道未配置或 Key 无效，去设置 → 渠道检查。没有伪造结果。");
@@ -430,6 +733,109 @@ Object.assign(a, patch, { updatedAt: now()});
 for (const { shot: s} of allShots(p))
 if (s.assetRefs.includes(a.id) && s.status === "locked") s.needsReview = true;
 }, history);
+};
+// ---- 删除：集/场/镜/资产/提示词版本，确认弹窗写明连带影响，已定版额外确认 ----
+const askDelete = (title: string, body: string, locked: boolean, run: () => void) => {
+    setConfirmLockedOk(false);
+    setConfirmDelete({ title, body, locked, run });
+};
+const fixSelectionAfterDelete = (p: ScriptProject) => {
+    const e = p.episodes.find((x) => x.id === epId) ?? p.episodes[0];
+    const sc = e?.scenes.find((x) => x.id === sceneId) ?? e?.scenes[0];
+    setEpId(e?.id ?? null); setExpandedEpId(e?.id ?? null);
+    setSceneId(sc?.id ?? null);
+    setShotId(sc?.shots.find((x) => x.id === shotId)?.id ?? sc?.shots[0]?.id ?? null);
+    if (assetId && !p.assets.some((a) => a.id === assetId)) setAssetId(p.assets[0]?.id ?? null);
+};
+const deleteEpisode = (id: string) => {
+    const e = project.episodes.find((x) => x.id === id); if (!e) return;
+    const shotCount = e.scenes.reduce((n, s) => n + s.shots.length, 0);
+    const locked = e.status === "locked" || e.scenes.some((s) =>
+        s.status === "locked" || s.shots.some((sh) => sh.status === "locked"));
+    askDelete(`删除第 ${e.no} 集《${e.title}》`,
+        `连带删除 ${e.scenes.length} 场、${shotCount} 镜及其提示词版本，删后不能恢复。`, locked, () => {
+            const next = mutate((p) => { p.episodes = p.episodes.filter((x) => x.id !== id); },
+                `删除第 ${e.no} 集`);
+            setMultiSel((prev) => prev.filter((m) => m.id !== id));
+            fixSelectionAfterDelete(next); setNotice(`已删除第 ${e.no} 集`);
+        });
+};
+const deleteScene = (epIdOf: string, id: string) => {
+    const e = project.episodes.find((x) => x.id === epIdOf);
+    const sc = e?.scenes.find((x) => x.id === id); if (!e || !sc) return;
+    const locked = sc.status === "locked" || sc.shots.some((sh) => sh.status === "locked");
+    askDelete(`删除场 ${sc.no} ${sc.title}`,
+        `连带删除本场 ${sc.shots.length} 镜及其提示词版本，删后不能恢复。`, locked, () => {
+            const next = mutate((p) => {
+                const ee = p.episodes.find((x) => x.id === epIdOf);
+                if (ee) ee.scenes = ee.scenes.filter((x) => x.id !== id);
+            }, `删除场 ${sc.no}`);
+            setMultiSel((prev) => prev.filter((m) => m.id !== id));
+            fixSelectionAfterDelete(next); setNotice(`已删除场 ${sc.no}`);
+        });
+};
+const deleteShot = (id: string) => {
+    const hit = shotsAll.find(({ shot: s }) => s.id === id); if (!hit) return;
+    askDelete(`删除镜 ${hit.shot.no}`,
+        `连带删除该镜全部提示词版本与生成候选，删后不能恢复。`,
+        hit.shot.status === "locked", () => {
+            const next = mutate((p) => {
+                for (const e of p.episodes) for (const sc of e.scenes)
+                    sc.shots = sc.shots.filter((x) => x.id !== id);
+            }, `删除镜 ${hit.shot.no}`);
+            setMultiSel((prev) => prev.filter((m) => m.id !== id));
+            fixSelectionAfterDelete(next); setNotice(`已删除镜 ${hit.shot.no}`);
+        });
+};
+const deleteAsset = (id: string) => {
+    const a = project.assets.find((x) => x.id === id); if (!a) return;
+    const refs = shotsAll.filter(({ shot: s }) => s.assetRefs.includes(id));
+    askDelete(`删除资产「${a.name}」`,
+        refs.length ? `被 ${refs.length} 镜引用（${refs.map(({ shot: s }) => `镜${s.no}`).join("、")}），删除后这些镜的引用一并移除。`
+            : "没有镜引用它，删后不能恢复。",
+        a.status === "locked", () => {
+            const next = mutate((p) => {
+                p.assets = p.assets.filter((x) => x.id !== id);
+                for (const { shot: s } of allShots(p))
+                    s.assetRefs = s.assetRefs.filter((x) => x !== id);
+            }, `删除资产 ${a.name}`);
+            fixSelectionAfterDelete(next); setNotice(`已删除资产「${a.name}」`);
+        });
+};
+const deletePromptVersion = (versionId: string) => {
+    if (!shot) return;
+    const v = shot.prompts[promptKind].find((x) => x.id === versionId); if (!v) return;
+    askDelete(`删除提示词 v${v.version}`,
+        `镜 ${shot.no} · ${PROMPT_KINDS.find((k) => k.kind === promptKind)?.label}，删后不能恢复（作废是保留记录，删除是彻底移除）。`,
+        v.status === "locked", () => {
+            patchShot({ prompts: { ...shot.prompts,
+                [promptKind]: shot.prompts[promptKind].filter((x) => x.id !== versionId) } },
+                `镜 ${shot.no} 删除提示词 v${v.version}`);
+            setNotice(`已删除提示词 v${v.version}`);
+        });
+};
+const deleteMulti = () => {
+    if (!multiSel.length) return;
+    const locked = multiSel.some((m) => {
+        if (m.type === "ep") return project.episodes.find((x) => x.id === m.id)?.status === "locked";
+        if (m.type === "scene") return project.episodes.some((e) =>
+            e.scenes.find((x) => x.id === m.id)?.status === "locked");
+        return shotsAll.find(({ shot: s }) => s.id === m.id)?.shot.status === "locked";
+    });
+    askDelete(`批量删除已选 ${multiSel.length} 项`,
+        `按顺序：${multiSel.map((m) => m.label).join(" → ")}。删集连带其场与镜、删场连带其镜，删后不能恢复。`,
+        locked, () => {
+            const ids = new Set(multiSel.map((m) => m.id));
+            const next = mutate((p) => {
+                p.episodes = p.episodes.filter((e) => !ids.has(e.id));
+                for (const e of p.episodes) {
+                    e.scenes = e.scenes.filter((sc) => !ids.has(sc.id));
+                    for (const sc of e.scenes) sc.shots = sc.shots.filter((s) => !ids.has(s.id));
+                }
+            }, `批量删除 ${multiSel.length} 项`);
+            setMultiSel([]);
+            fixSelectionAfterDelete(next); setNotice("已批量删除所选");
+        });
 };
 const addAsset = (kind: AssetKind) => {
 const a: Asset = { id: uid(), kind, name: `新${ASSET_KIND_LABEL[kind]}`, status: "draft",
@@ -539,6 +945,78 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
             key: s.id, title: `镜 ${s.no}`, meta: `第${e.no}集 ${sc.no}`,
             go: () => { selectEpScene(e.id, sc.id); setShotId(s.id); setTab("shots"); } })) },
     ];
+
+
+    // @ 选择器：审稿对象 / 技能 / 资产 / 集场镜引用，可多选上芯片随消息发送
+    interface AtOption { mention: Mention; group: string; sub: string }
+    const atOptions: AtOption[] = [
+        ...enabledContacts.map((c) => ({ group: "审稿对象", sub: `${c.role || "对话对象"} · 选谁审就发给谁并置待审`,
+            mention: { type: "review" as const, id: c.id, label: `@${c.name} 审稿` } })),
+        ...(modelSel.text ? [{ group: "审稿对象", sub: "宿主渠道文本模型出稿进待审",
+            mention: { type: "review" as const, id: "model", label: "@文本模型 审稿" } }] : []),
+        ...project.assets.map((a) => ({ group: "资产引用", sub: `${ASSET_KIND_LABEL[a.kind]} · ${STATUS_LABEL[a.status]}`,
+            mention: { type: "asset" as const, id: a.id, label: `@资产 ${a.name}` } })),
+        ...project.episodes.flatMap((e) => e.scenes.map((sc) => ({ group: "场引用",
+            sub: `第 ${e.no} 集 · ${sc.shots.length} 镜`,
+            mention: { type: "scene" as const, id: sc.id, label: `@场 ${sc.no} ${sc.title}` } }))),
+        ...shotsAll.map(({ ep: e, scene: sc, shot: s }) => ({ group: "镜引用",
+            sub: `第 ${e.no} 集 ${sc.no} · ${s.shotSize} · ${s.action.slice(0, 20)}`,
+            mention: { type: "shot" as const, id: s.id, label: `@镜 ${s.no}` } })),
+        ...SKILL_GROUPS.flatMap((g) => g.items.map((it) => ({ group: `技能 · ${g.cat}`, sub: it.desc,
+            mention: { type: "skill" as const, id: it.id, label: `@技能 ${it.name}` } }))),
+    ].filter((o) => !atQuery || `${o.mention.label}${o.sub}`.toLowerCase().includes(atQuery.toLowerCase()));
+    const pickMention = (o: AtOption) => {
+        const m = o.mention;
+        setMentions((prev) => prev.some((x) => x.type === m.type && x.id === m.id) ? prev
+            : m.type === "review" ? [...prev.filter((x) => x.type !== "review"), m] : [...prev, m]);
+        if (m.type === "skill") {
+            const g = SKILL_GROUPS.find((x) => x.items.some((it) => it.id === m.id));
+            const it = g?.items.find((x) => x.id === m.id);
+            if (g && it) setSelSkill({ ...it, cat: g.cat });
+        }
+        if (m.type === "shot") {
+            const hit = shotsAll.find(({ shot: s }) => s.id === m.id);
+            if (hit) { selectEpScene(hit.ep.id, hit.scene.id); setShotId(hit.shot.id); }
+        }
+        if (m.type === "scene") {
+            const e = project.episodes.find((x) => x.scenes.some((sc) => sc.id === m.id));
+            if (e) selectEpScene(e.id, m.id);
+        }
+        setChatInput((v) => v.replace(/(^|\s)@[^\s@]*$/, "$1"));
+        setAtOpen(false); setAtQuery(""); setAtIndex(0);
+    };
+    const onChatInputChange = (v: string) => {
+        setChatInput(v);
+        const m = v.match(/(?:^|\s)@([^\s@]*)$/);
+        if (m) { setAtOpen(true); setAtQuery(m[1]); setAtIndex(0); }
+        else setAtOpen(false);
+    };
+    // 快捷键：Ctrl+K 新对话、Alt+1/2/3/4 切页签、Ctrl+/ 或 ? 说明、Esc 关弹窗；
+    // 输入框聚焦时字母类不误触，输入法组字中不触发。
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if (e.isComposing || view !== "desk") return;
+            const el = e.target as HTMLElement;
+            const typing = el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable;
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+                e.preventDefault(); switchRightTab("chat"); newSession(); return;
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key === "/") {
+                e.preventDefault(); setShowKeys((v) => !v); return;
+            }
+            if (e.altKey && ["1", "2", "3", "4"].includes(e.key)) {
+                e.preventDefault();
+                setTab((["script", "shots", "assets", "board"] as Tab[])[Number(e.key) - 1]); return;
+            }
+            if (typing) return;
+            if (e.key === "?") { e.preventDefault(); setShowKeys((v) => !v); }
+            if (e.key === "/") { e.preventDefault(); switchRightTab("chat"); setToolPanel("skills"); }
+            if (e.key === "Escape") { setShowKeys(false); setToolPanel(null); setSessMenuOpen(false); setAtOpen(false); }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [view, curSession, project.id, chatTarget.id]);
 
     const lastMsg = chat[chat.length - 1];
     const awaiting = chatOnline === true && lastMsg?.role === "user";
@@ -673,30 +1151,57 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
 
             <div className="es-main">
                 <aside className="es-left">
-                    <div className="es-sec">集 / 场<button onClick={addEpisode}><Plus size={11} />加集</button></div>
+                    <div className="es-sec">集 / 场
+                        {multiSel.length > 0 && <button className="es-danger-btn" onClick={deleteMulti}
+                            title="批量删除已选集/场/镜"><Trash2 size={11} />批量删除（{multiSel.length}）</button>}
+                        <button onClick={addEpisode}><Plus size={11} />加集</button></div>
                     <div className="es-eps">
                     {project.episodes.map((e) => {
                         const expanded = expandedEpId === e.id;
                         return (
                         <div key={e.id}>
-                            <div className={`es-ep${ep?.id === e.id ? " es-active" : ""}`} role="button" tabIndex={0}
-                                aria-expanded={expanded} title={`第 ${e.no} 集《${e.title}》`}
-                                onClick={() => toggleEp(e.id)}
+                            <div className={`es-ep${ep?.id === e.id ? " es-active" : ""}${multiOrder("ep", e.id) >= 0 ? " es-multi" : ""}`} role="button" tabIndex={0}
+                                aria-expanded={expanded} title={`第 ${e.no} 集《${e.title}》（Ctrl+点击多选，Shift+点击连选）`}
+                                onClick={(ev) => {
+                                    const item: MultiSel = { type: "ep", id: e.id, label: `第${e.no}集` };
+                                    if (ev.ctrlKey || ev.metaKey) { multiAnchorRef.current.ep = e.id; toggleMulti(item); }
+                                    else if (ev.shiftKey) rangeMulti(project.episodes.map((x) =>
+                                        ({ type: "ep" as const, id: x.id, label: `第${x.no}集` })),
+                                        multiAnchorRef.current.ep, e.id);
+                                    else { setMultiSel([]); multiAnchorRef.current.ep = e.id; toggleEp(e.id); }
+                                }}
                                 onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); toggleEp(e.id); } }}>
                                 <ChevronRight size={14} className={`es-chev${expanded ? " es-open" : ""}`} />
                                 <span className="es-tt">第 {e.no} 集《{e.title}》
                                     <span className="es-meta">{project.arcs.find((a) => a.id === e.arcId)?.title ?? "未分篇"} · {e.scenes.reduce((n, s) => n + s.shots.length, 0)} 镜</span>
                                 </span>
+                                {multiOrder("ep", e.id) >= 0 &&
+                                    <span className="es-multi-no">{multiOrder("ep", e.id) + 1}</span>}
                                 <span className={badgeCls(e.status)}>{STATUS_LABEL[e.status]}</span>
+                                <button className="es-del-btn" aria-label={`删除第 ${e.no} 集`} title="删除这一集"
+                                    onClick={(ev) => { ev.stopPropagation(); deleteEpisode(e.id); }}>
+                                    <Trash2 size={13} /></button>
                             </div>
                             <div className={`es-scenes${expanded ? " es-open" : ""}`} aria-hidden={!expanded}>
                                 <div className="es-scenes-in">
                                 {e.scenes.map((s) => (
-                                    <div key={s.id} className={`es-scene${ep?.id === e.id && scene?.id === s.id ? " es-active" : ""}`}
-                                        title={`${s.no} ${s.title}`}
-                                        onClick={() => selectEpScene(e.id, s.id)}>
+                                    <div key={s.id} className={`es-scene${ep?.id === e.id && scene?.id === s.id ? " es-active" : ""}${multiOrder("scene", s.id) >= 0 ? " es-multi" : ""}`}
+                                        title={`${s.no} ${s.title}（Ctrl+点击多选，Shift+点击连选）`}
+                                        onClick={(ev) => {
+                                            const item: MultiSel = { type: "scene", id: s.id, label: `${s.no}场` };
+                                            if (ev.ctrlKey || ev.metaKey) { multiAnchorRef.current.scene = s.id; toggleMulti(item); }
+                                            else if (ev.shiftKey) rangeMulti(e.scenes.map((x) =>
+                                                ({ type: "scene" as const, id: x.id, label: `${x.no}场` })),
+                                                multiAnchorRef.current.scene, s.id);
+                                            else { setMultiSel([]); multiAnchorRef.current.scene = s.id; selectEpScene(e.id, s.id); }
+                                        }}>
+                                        {multiOrder("scene", s.id) >= 0 &&
+                                            <span className="es-multi-no">{multiOrder("scene", s.id) + 1}</span>}
                                         <span className="es-st">{s.no} {s.title}</span><span className="es-n">{s.shots.length} 镜</span>
                                         <span className={badgeCls(s.status)}>{STATUS_LABEL[s.status]}</span>
+                                        <button className="es-del-btn" aria-label={`删除场 ${s.no}`} title="删除这一场"
+                                            onClick={(ev) => { ev.stopPropagation(); deleteScene(e.id, s.id); }}>
+                                            <Trash2 size={12} /></button>
                                     </div>
                                 ))}
                                 </div>
@@ -767,16 +1272,31 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     const miss = unfinalizedRefs(project, s);
                                     const sel = s.candidates.find((c) => c.selected);
                                     return (
-                                        <article key={s.id} className={`es-shot${shot?.id === s.id ? " es-sel" : ""}${s.status === "locked" ? " es-locked" : ""}`}
-                                            onClick={() => setShotId(s.id)}>
+                                        <article key={s.id} role="button" tabIndex={0} aria-selected={shot?.id === s.id}
+                                            aria-label={`镜 ${s.no}，点选看右栏详情`}
+                                            className={`es-shot${shot?.id === s.id ? " es-sel" : ""}${s.status === "locked" ? " es-locked" : ""}${multiOrder("shot", s.id) >= 0 ? " es-multi" : ""}`}
+                                            onClick={(ev) => {
+                                                const item: MultiSel = { type: "shot", id: s.id, label: `镜${s.no}` };
+                                                if (ev.ctrlKey || ev.metaKey) { multiAnchorRef.current.shot = s.id; toggleMulti(item); }
+                                                else if (ev.shiftKey) rangeMulti(scene.shots.map((x) =>
+                                                    ({ type: "shot" as const, id: x.id, label: `镜${x.no}` })),
+                                                    multiAnchorRef.current.shot, s.id);
+                                                else { multiAnchorRef.current.shot = s.id; selectShot(s.id); }
+                                            }}
+                                            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectShot(s.id); } }}>
                                             <div className="es-thumb"><span className="es-cap">{sel ? `已入选：${sel.label}` : "首帧待生成"}</span></div>
                                             <div className="es-shot-body">
                                                 <div className="es-shot-head">
                                                     <span className="es-shot-no">镜 {s.no}</span>
+                                                    {multiOrder("shot", s.id) >= 0 &&
+                                                        <span className="es-multi-no">{multiOrder("shot", s.id) + 1}</span>}
                                                     <span className="es-spec">{s.shotSize} · {s.camera} · {s.durationSec} 秒</span>
                                                     <span className={badgeCls(s.status)}>{STATUS_LABEL[s.status]}</span>
                                                     {s.needsReview && <span className="es-badge es-warn">需复核</span>}
                                                     {s.sentToEdit && <span className="es-badge es-locked">已送剪辑</span>}
+                                                    <button className="es-del-btn" aria-label={`删除镜 ${s.no}`} title="删除这一镜"
+                                                        onClick={(ev) => { ev.stopPropagation(); deleteShot(s.id); }}>
+                                                        <Trash2 size={13} /></button>
                                                 </div>
                                                 <p className="es-act">{s.action || "（动作未填）"}</p>
                                                 {s.dialogue && <p className="es-line">{s.dialogue}</p>}
@@ -830,6 +1350,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                                     <div className="es-foot">
                                                         <span className={badgeCls(a.status)}>{STATUS_LABEL[a.status]}</span>
                                                         <span className="es-meta2">被引用 {refCount(project, a.id)} 镜</span>
+                                                        <button className="es-del-btn" aria-label={`删除资产 ${a.name}`} title="删除这个资产"
+                                                            onClick={(ev) => { ev.stopPropagation(); deleteAsset(a.id); }}>
+                                                            <Trash2 size={13} /></button>
                                                     </div>
                                                 </div>))}</div>
                                         </section>
@@ -841,22 +1364,69 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             <>
                                 {project.pendingDrafts.filter((d) => d.state === "pending").map((d) => (
                                     <div className="es-draft" key={d.id}>
-                                        <div className="es-meta">{d.author} 待审对照稿 · {d.context} · {new Date(d.createdAt).toLocaleString()}</div>
+                                        <div className="es-meta">{d.author} {d.action ? ACTION_LABEL[d.action.type] : "待审对照稿"} · {d.context} · {new Date(d.createdAt).toLocaleString()}</div>
                                         <div style={{ whiteSpace: "pre-wrap" }}>{d.text}</div>
                                         <div className="es-row" style={{ marginTop: 8 }}>
                                             <button className="es-primary" onClick={() => {
                                                 mutate((p) => {
                                                     const dd = p.pendingDrafts.find((x) => x.id === d.id);
                                                     if (dd) dd.state = "approved";
-                                                    if (d.targetShotId && d.promptKind) {
+                                                    const a = d.action;
+                                                    if (!a && d.targetShotId && d.promptKind) {
                                                         for (const { shot: s } of allShots(p)) if (s.id === d.targetShotId) {
                                                             const list = s.prompts[d.promptKind];
                                                             list.push({ id: uid(), version: (list[list.length - 1]?.version ?? 0) + 1,
                                                                 text: d.text, author: d.author, status: "review", createdAt: now() });
                                                         }
                                                     }
-                                                }, `批准 ${d.author} 对照稿`);
-                                                setNotice("已批准并落为新版本（待审，定版仍由你拍）");
+                                                    if (a?.type === "shots" || a?.type === "script") {
+                                                        const e = p.episodes.find((x) => x.no === a.episodeNo)
+                                                            ?? p.episodes.find((x) => x.id === d.targetEpId) ?? p.episodes[0];
+                                                        const sc = e?.scenes.find((x) => x.no === a.sceneNo)
+                                                            ?? e?.scenes.find((x) => x.id === d.targetSceneId) ?? e?.scenes[0];
+                                                        if (e && sc && a.type === "shots") {
+                                                            for (const item of a.shots) {
+                                                                const s = newShot(item.no
+                                                                    || String(allShots(p).length + 1).padStart(2, "0"));
+                                                                Object.assign(s, { status: "review" as Status,
+                                                                    shotSize: item.shotSize, camera: item.camera,
+                                                                    durationSec: item.durationSec, action: item.action,
+                                                                    dialogue: item.dialogue,
+                                                                    scriptText: item.scriptText || item.action,
+                                                                    assetRefs: item.assets
+                                                                        .map((name) => p.assets.find((x) => x.name === name)?.id)
+                                                                        .filter((x): x is string => !!x) });
+                                                                sc.shots.push(s);
+                                                            }
+                                                        }
+                                                        if (e && sc && a.type === "script") {
+                                                            sc.script = a.text; sc.status = "review";
+                                                            sc.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; });
+                                                        }
+                                                    }
+                                                    if (a?.type === "asset") {
+                                                        const exist = p.assets.find((x) => x.name === a.name);
+                                                        if (exist) Object.assign(exist, { kind: a.kind, summary: a.summary,
+                                                            detail: a.detail, status: "review" as Status, updatedAt: now() });
+                                                        else p.assets.push({ id: uid(), kind: a.kind, name: a.name,
+                                                            status: "review", summary: a.summary, detail: a.detail,
+                                                            updatedAt: now() });
+                                                    }
+                                                    if (a?.type === "prompt") {
+                                                        const hit = allShots(p).find(({ shot: s }) => s.no === a.shotNo)
+                                                            ?? allShots(p).find(({ shot: s }) => s.id === d.targetShotId);
+                                                        if (hit) {
+                                                            const list = hit.shot.prompts[a.kind];
+                                                            list.push({ id: uid(),
+                                                                version: (list[list.length - 1]?.version ?? 0) + 1,
+                                                                text: a.text, author: d.author, status: "review",
+                                                                createdAt: now() });
+                                                        }
+                                                    }
+                                                }, `批准 ${d.author} ${d.action ? ACTION_LABEL[d.action.type] : "对照稿"}`);
+                                                setNotice(d.action?.type === "shots"
+                                                    ? "已通过，镜卡进分镜（待审，定版仍由你拍）"
+                                                    : "已批准并落正文（待审，定版仍由你拍）");
                                             }}><Check size={13} />通过并落正文</button>
                                             <button onClick={() => mutate((p) => {
                                                 const dd = p.pendingDrafts.find((x) => x.id === d.id);
@@ -932,6 +1502,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <button className="es-primary" onClick={() => patchAsset({ status: "locked" }, `${asset.name} 定版`)}>
                                     <Lock size={13} />定版并锁</button>
                                 <button onClick={() => patchAsset({ status: "void" }, `${asset.name} 作废`)}>作废</button>
+                                <button className="es-danger-btn" onClick={() => deleteAsset(asset.id)}>
+                                    <Trash2 size={13} />删除资产</button>
                                 <button onClick={() => setTab("shots")}>回当前镜</button>
                             </div>
                             <p className="es-note">定版只有你能拍。未定版资产被镜引用时镜卡红字警告，且该镜不能定版。</p>
@@ -1034,6 +1606,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                         {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "draft")}>撤回送审</button>}
                                         {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "locked")}>定版</button>}
                                         {v.status !== "void" && <button onClick={() => setPromptStatus(v.id, "void")}>作废</button>}
+                                        <button className="es-del-btn" aria-label={`删除提示词 v${v.version}`}
+                                            title="删除这个版本"
+                                            onClick={() => deletePromptVersion(v.id)}><Trash2 size={12} /></button>
                                     </span>
                                 </div>
                             ))}
@@ -1094,7 +1669,65 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 </div>}
                 {rightTab === "chat" && <div className="es-chatbox">
                     <div className="es-chat-head">
-                        <div className="es-chat-title">对话
+                        <div className="es-sess-row">
+                            <div className="es-sess-wrap"
+                                onKeyDown={(e) => { if (e.key === "Escape") setSessMenuOpen(false); }}>
+                                <button className="es-sess-cur" aria-haspopup="listbox"
+                                    aria-expanded={sessMenuOpen}
+                                    title="切换历史会话（按当前剧 × 当前对话对象隔离）"
+                                    onClick={() => { setSessMenuOpen((o) => !o); setConfirmDeleteId(null); }}>
+                                    <span className="es-sess-cur-title">{curSession?.title ?? "新对话"}</span>
+                                    <ChevronDown size={14} className={`es-chev${sessMenuOpen ? " es-open" : ""}`} />
+                                </button>
+                                {sessMenuOpen && <>
+                                    <button className="es-menu-backdrop" aria-label="关闭会话列表"
+                                        onClick={() => setSessMenuOpen(false)} />
+                                    <div className="es-sess-menu" role="listbox" aria-label="历史会话">
+                                        <div className="es-sess-menu-head">《{project.name}》· 与 {chatTarget.name} 的会话</div>
+                                        {scopeSessions.length === 0 &&
+                                            <p className="es-sess-empty">还没有会话，点右上「新对话」开始。</p>}
+                                        {scopeSessions.map((s) => (
+                                            <div key={s.id} role="option" aria-selected={curSession?.id === s.id}
+                                                className={`es-sess-item${curSession?.id === s.id ? " es-on" : ""}`}>
+                                                {renameId === s.id ? (
+                                                    <input className="es-sess-rename" value={renameText} autoFocus
+                                                        aria-label="会话名"
+                                                        onChange={(e) => setRenameText(e.target.value)}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === "Enter") renameSession(s.id);
+                                                            if (e.key === "Escape") setRenameId(null);
+                                                        }}
+                                                        onBlur={() => renameSession(s.id)} />
+                                                ) : confirmDeleteId === s.id ? (
+                                                    <span className="es-sess-confirm">删除这个会话？
+                                                        <button className="es-danger" onClick={() => deleteSession(s.id)}>确认删除</button>
+                                                        <button onClick={() => setConfirmDeleteId(null)}>取消</button>
+                                                    </span>
+                                                ) : (<>
+                                                    <button className="es-sess-main" onClick={() => pickSession(s.id)}>
+                                                        <span className="es-sess-title">{s.title}</span>
+                                                        {sessionUnread(s) && <span className="es-unread es-sess-dot" aria-label="有新回复" />}
+                                                        <span className="es-sess-time">{s.messages.length} 条 · {relTime(s.updatedAt)}</span>
+                                                    </button>
+                                                    <button className="es-sess-act" aria-label={`重命名会话 ${s.title}`}
+                                                        title="重命名"
+                                                        onClick={() => { setRenameId(s.id); setRenameText(s.title); }}>
+                                                        <Pencil size={13} /></button>
+                                                    <button className="es-sess-act" aria-label={`删除会话 ${s.title}`}
+                                                        title="删除会话"
+                                                        onClick={() => setConfirmDeleteId(s.id)}>
+                                                        <Trash2 size={13} /></button>
+                                                </>)}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </>}
+                            </div>
+                            <button className="es-sess-new" onClick={newSession}
+                                title="新建一个空会话，历史会话保留在左侧下拉里">
+                                <SquarePen size={14} />新对话</button>
+                        </div>
+                        <div className="es-chat-title">对话对象
                             <div className="es-who-tabs">
                                 {enabledContacts.map((c) => (
                                     <button key={c.id} className={chatTarget.id === c.id ? "es-on" : ""}
@@ -1116,7 +1749,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             ? "队列服务没在跑，对话栏离线。队列随 Everboard 本地服务自动带起，重启 Everboard 后再回来发话；仍离线就看服务日志里「EverScript 对话队列」几行。管理功能不受影响。"
                             : `${chatTarget.name} 未连接：对方队列没开通、没在跑，或不在同一 Tailscale 私有网。把开通指引发给对方，对方队列起来后这里会自动变已连接。`}</p>
                     )}
-                    <div className="es-chat-log" ref={chatLogRef}>
+                    <div className="es-chat-log-wrap">
+                    <div className="es-chat-log" ref={chatLogRef} onScroll={onChatScroll}>
                         {(chat.length === 0 || showStarters) && <div className="es-starters">
                             <h3>和 {chatTarget.name} 聊聊创作想法</h3>
                             <p>自动带当前集 / 场 / 镜上下文 · 产物只进待审，定版由你拍</p>
@@ -1126,18 +1760,39 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 </button>
                             ))}
                         </div>}
-                        {chat.slice(-30).map((m, i, arr) => {
+                        {chat.map((m, i, arr) => {
                             const prev = arr[i - 1];
                             const showCtx = m.role === "user" && m.context &&
                                 !(prev?.role === "user" && prev.context === m.context);
                             const showName = m.role !== "user" && prev?.role === "user";
                             const converted = m.role !== "user" && project.pendingDrafts.some(
                                 (d) => d.author === chatTarget.name && d.text === m.text && d.state === "pending");
+                            const parsed = m.role !== "user" ? parseActions(m.text) : null;
+                            const display = parsed?.cleanText
+                                ?? m.text.split("\n\n【写回协议】")[0];
+                            const longMsg = display.length > 600 || display.split("\n").length > 12;
+                            const expanded = !!expandedMsgs[m.id];
+                            const shown = longMsg && !expanded
+                                ? `${display.split("\n").slice(0, 10).join("\n").slice(0, 500)}…` : display;
                             return (
                                 <div key={m.id} className={`es-msg-row${m.role === "user" ? " es-me" : ""}`}>
                                     {showCtx && <div className="es-ctx">{m.context}</div>}
                                     {showName && <div className="es-who2">{chatTarget.name}</div>}
-                                    <div className="es-msg">{m.text}</div>
+                                    <div className="es-msg">{shown}
+                                        {longMsg && <button className="es-msg-fold" aria-expanded={expanded}
+                                            onClick={() => setExpandedMsgs((prev) =>
+                                                ({ ...prev, [m.id]: !prev[m.id] }))}>
+                                            {expanded ? "收起" : "展开全文"}</button>}
+                                    </div>
+                                    {parsed && parsed.actions.length > 0 && (
+                                        <div className="es-action-note">
+                                            已落待审卡：{parsed.actions.map((a) => ACTION_LABEL[a.type]).join("、")}
+                                            ，去制片看板逐项通过或驳回</div>
+                                    )}
+                                    {parsed && parsed.errors.length > 0 && (
+                                        <div className="es-action-err">
+                                            结构化产物解析失败（{parsed.errors.join("；")}），消息原文保留，未落待审卡</div>
+                                    )}
                                     {m.role !== "user" && chatTarget.permission !== "read" && (
                                         <button className="es-msg-act" disabled={converted}
                                             title="把这条回复转成待审对照稿（署名该联系人），在制片看板批准或驳回；不直接落正文"
@@ -1155,6 +1810,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     : `${chatTarget.name} 正在回复…`}</div>
                             </div>
                         )}
+                    </div>
+                    {hasNewBelow && <button className="es-back-bottom" onClick={scrollChatBottom}>
+                        <ArrowDown size={13} />有新回复 · 回到底部</button>}
                     </div>
                     {toolPanel === "skills" && <div className="es-toolpanel" role="dialog" aria-label="技能货架">
                         <div className="es-tp-head"><b>技能货架</b>
@@ -1214,10 +1872,39 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             {generating ? "生成中…" : "用所选文本模型出稿 → 待审对照"}</button>}
                     </div>}
                     <div className="es-chat-in">
-                        <span className="es-ctx-chip">当前上下文：{contextLabel}
+                        {atOpen && atOptions.length > 0 && (
+                            <div className="es-at-menu" role="listbox" aria-label="@ 选择器">
+                                {atOptions.slice(0, 30).map((o, i) => (
+                                    <button key={`${o.mention.type}-${o.mention.id}`} role="option"
+                                        aria-selected={i === atIndex}
+                                        className={`es-at-item${i === atIndex ? " es-on" : ""}`}
+                                        onMouseEnter={() => setAtIndex(i)}
+                                        onClick={() => pickMention(o)}>
+                                        <span className="es-at-group">{o.group}</span>
+                                        <span className="es-at-main"><b>{o.mention.label}</b><small>{o.sub}</small></span>
+                                    </button>
+                                ))}
+                                <div className="es-at-foot">上下选 · 回车确认 · Esc 关闭 · 可多选</div>
+                            </div>
+                        )}
+                        <span className="es-ctx-chip">{multiSel.length
+                            ? <>已选顺序：{multiSel.map((m) => m.label).join(" → ")}
+                                <button className="es-chip-x" aria-label="清空多选"
+                                    onClick={() => setMultiSel([])}><X size={11} /></button></>
+                            : <>当前上下文：{contextLabel}</>}
                             {selSkill && <> · 技能：{selSkill.name}
                                 <button className="es-chip-x" aria-label="取消技能" onClick={() => setSelSkill(null)}><X size={11} /></button></>}
                             {modelSel.text && <> · 文本模型已选</>}</span>
+                        {mentions.length > 0 && <span className="es-mentions">
+                            {mentions.map((m) => (
+                                <span key={`${m.type}-${m.id}`} className="es-mention-chip">{m.label}
+                                    <button className="es-chip-x" aria-label={`取消 ${m.label}`}
+                                        onClick={() => setMentions((prev) =>
+                                            prev.filter((x) => !(x.type === m.type && x.id === m.id)))}>
+                                        <X size={11} /></button>
+                                </span>
+                            ))}
+                        </span>}
                         <div className="es-chat-tools">
                             <button className={showStarters ? "es-on" : ""}
                                 onClick={() => setShowStarters((v) => !v)}>起点卡</button>
@@ -1230,9 +1917,25 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         </div>
                         <div className="es-input-row">
                             <textarea value={chatInput} rows={2} aria-label={`跟 ${chatTarget.name} 说`}
-                                placeholder={`跟 ${chatTarget.name} 说…（自动带${shot ? `镜 ${shot.no}` : "当前场"}上下文）`}
-                                onChange={(e) => setChatInput(e.target.value)}
-                                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChat(); } }} />
+                                placeholder={`跟 ${chatTarget.name} 说…（@ 选审稿/技能/引用 · / 技能 · Enter 发送 Shift+Enter 换行）`}
+                                onChange={(e) => onChatInputChange(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.nativeEvent.isComposing) return;
+                                    if (atOpen && atOptions.length) {
+                                        if (e.key === "ArrowDown") { e.preventDefault();
+                                            setAtIndex((i) => Math.min(i + 1, Math.min(atOptions.length, 30) - 1)); return; }
+                                        if (e.key === "ArrowUp") { e.preventDefault();
+                                            setAtIndex((i) => Math.max(i - 1, 0)); return; }
+                                        if (e.key === "Enter") { e.preventDefault();
+                                            pickMention(atOptions[Math.min(atIndex, atOptions.length - 1)]); return; }
+                                        if (e.key === "Escape") { e.preventDefault(); setAtOpen(false); return; }
+                                    }
+                                    if (e.key === "/" && !chatInput.trim()) {
+                                        e.preventDefault(); setToolPanel("skills"); return;
+                                    }
+                                    if (e.key === "Escape") { setToolPanel(null); return; }
+                                    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendChat(); }
+                                }} />
                             <button className="es-primary es-send" onClick={() => void sendChat()} disabled={!chatInput.trim()}>
                                 <Send size={13} />发送</button>
                         </div>
@@ -1241,6 +1944,55 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 </>}
             </aside>
             </div>
+            {confirmDelete && (
+                <div className="es-keys-backdrop" onClick={() => setConfirmDelete(null)}>
+                    <div className="es-keys es-confirm" role="alertdialog" aria-label={confirmDelete.title}
+                        onClick={(e) => e.stopPropagation()}>
+                        <div className="es-keys-head"><b>{confirmDelete.title}</b>
+                            <button aria-label="取消删除" onClick={() => setConfirmDelete(null)}>
+                                <X size={14} /></button></div>
+                        <p className="es-confirm-body">{confirmDelete.body}</p>
+                        {confirmDelete.locked && (
+                            <label className="es-confirm-locked">
+                                <input type="checkbox" checked={confirmLockedOk}
+                                    onChange={(e) => setConfirmLockedOk(e.target.checked)} />
+                                这是已定版内容，我确认删除
+                            </label>
+                        )}
+                        <div className="es-row" style={{ justifyContent: "flex-end", marginTop: 16 }}>
+                            <button onClick={() => setConfirmDelete(null)}>取消</button>
+                            <button className="es-danger-solid"
+                                disabled={confirmDelete.locked && !confirmLockedOk}
+                                onClick={() => { const run = confirmDelete.run;
+                                    setConfirmDelete(null); run(); }}>
+                                <Trash2 size={13} />{confirmDelete.locked ? "确认删除已定版项" : "确认删除"}</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            {showKeys && (
+                <div className="es-keys-backdrop" onClick={() => setShowKeys(false)}>
+                    <div className="es-keys" role="dialog" aria-label="快捷键说明"
+                        onClick={(e) => e.stopPropagation()}>
+                        <div className="es-keys-head"><b>快捷键</b>
+                            <button aria-label="关闭快捷键说明" onClick={() => setShowKeys(false)}>
+                                <X size={14} /></button></div>
+                        {[
+                            ["@（输入框内）", "打开选择器：审稿对象 / 技能 / 资产 / 场 / 镜，可多选，上下选回车确认"],
+                            ["/（输入框为空或非输入时）", "打开技能货架"],
+                            ["Enter", "发送消息"],
+                            ["Shift + Enter", "换行"],
+                            ["Ctrl + Enter", "发送消息"],
+                            ["Ctrl + K", "新对话"],
+                            ["Alt + 1 / 2 / 3 / 4", "切剧本 / 分镜 / 资产 / 制片看板"],
+                            ["? 或 Ctrl + /", "打开 / 关闭本说明"],
+                            ["Esc", "关闭弹窗 / 选择器 / 菜单"],
+                        ].map(([k, v]) => (
+                            <div className="es-keys-row" key={k}><kbd>{k}</kbd><span>{v}</span></div>
+                        ))}
+                    </div>
+                </div>
+            )}
             {notice && <div className="es-notice">{notice}</div>}
         </div>
     );
