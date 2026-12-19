@@ -301,11 +301,19 @@ if (!r.ok) throw new Error(String(r.status));
 };
 const sendChat = async (override?: string) => {
 const raw = (override ?? chatInput).trim(); if (!raw) return;
-const text = selSkill
+const reviewIntent = !!ep && /(审一下|审稿|送审|帮我审|看看这集|审这集)/.test(raw);
+const reviewBody = reviewIntent && ep ? "\n\n【审稿】请审第 " + ep.no + " 集《" + ep.title + "》，当前停在 " + contextLabel + "。"
+    + "按审稿标准给意见：每个人物在场理由、每个反应支点、机制一遍看懂、每场必要性、台词像人说话；"
+    + "指出问题并给改法，改稿只作待审建议，不要替我定版。\n\n"
+    + ep.scenes.map((sc) => ["【" + sc.no + " " + sc.title + "】", sc.script.trim() || "（本场剧本未写）",
+        ...sc.shots.map((sh) => "镜 " + sh.no + "（" + sh.shotSize + " · " + sh.camera + " · " + sh.durationSec + " 秒 · " + STATUS_LABEL[sh.status] + "）动作：" + (sh.action || "未填") + (sh.dialogue ? " 台词：" + sh.dialogue : ""))].join("\n")).join("\n\n") : "";
+const text = (selSkill
     ? `【技能：${selSkill.name}（${selSkill.cat}）】${selSkill.desc}。请按这个岗位/技能处理下面这件事${selSkill.cat === "导演" ? "（导演点名制：只用这一套）" : ""}，产物只作待审建议。\n${raw}`
-    : raw;
+    : raw) + reviewBody;
 try {
 await postQueue(chatTarget, text, contextLabel);
+if (reviewIntent && ep) mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e && e.status !== "locked") e.status = "review"; },
+    `第 ${ep.no} 集对话送 ${chatTarget.name} 审`);
 if (!override) setChatInput(""); setOnline((prev) => ({...prev, [chatTarget.id]: true})); void refreshChat();
 setNotice(`已发送给 ${chatTarget.name}，回复会落进对话栏（约十几秒）`);
 } catch {
@@ -347,30 +355,7 @@ const generateWithModel = async () => {
         setNotice("文本模型调用失败：多半是渠道未配置或 Key 无效，去设置 → 渠道检查。没有伪造结果。");
     } finally { setGenerating(false); }
 };
-// 送审：当前集全文+审稿指令经队列发给当前对话对象，成功才置待审；离线不误改状态。
-// 剧本以 Cooper 为主，其他 Muse 意见只作候选，由 Cooper 合并或 Liu 拍板；定版仍只有 Liu。
-const sendForReview = async () => {
-if (!ep) return;
-const body = ep.scenes.map((sc) => [
-`【${sc.no} ${sc.title}】`,
-sc.script.trim() || "（本场剧本未写）",
-...sc.shots.map((sh) => `镜 ${sh.no}（${sh.shotSize} · ${sh.camera} · ${sh.durationSec} 秒 · ${STATUS_LABEL[sh.status]}）动作：${sh.action || "未填"}${sh.dialogue? ` 台词：${sh.dialogue}`: ""}`),
-].join("\n")).join("\n\n");
-const text = `【送审】请审第 ${ep.no} 集《${ep.title}》，当前停在 ${contextLabel}。`
-+ "按审稿标准给意见：每个人物在场理由、每个反应支点、机制一遍看懂、每场必要性、台词像人说话；"
-+ "指出问题并给改法，改稿只作待审建议，不要替我定版。\n\n" + body;
-try {
-await postQueue(chatTarget, text, contextLabel);
-setOnline((prev) => ({...prev, [chatTarget.id]: true}));
-mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "review"; },
-`第 ${ep.no} 集送 ${chatTarget.name} 审`);
-void refreshChat();
-setNotice(`第 ${ep.no} 集已送 ${chatTarget.name} 审，意见会落进对话区；定版仍由你拍`);
-} catch {
-setOnline((prev) => ({...prev, [chatTarget.id]: false}));
-setNotice(`${chatTarget.name} 队列离线，送审没送出，本集状态未改。对方队列起来后再送`);
-}
-};
+// 送审改走对话：消息含审稿意图时自动附当前集全文并置待审（见 sendChat），顶栏无送审按钮。
 // 权限落地：写待审/拆镜转写联系人的回复可一键转待审对照稿并署名；只读只展示。任何联系人不能定版。
 const toPendingDraft = (m: ChatMsg) => {
 mutate((p) => { p.pendingDrafts.push({ id: uid(), author: chatTarget.name, createdAt: now(),
@@ -634,6 +619,14 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             <button role="menuitem" onClick={() => { setMenuOpen(false);
                                 download(`${project.name}.everscript.json`, JSON.stringify(project, null, 2), "application/json"); }}>
                                 <Download size={14} />导出工程</button>
+                            {ep && ep.status !== "review" && ep.status !== "locked" && <>
+                                <div className="es-menu-sep" />
+                                <button role="menuitem" title="手动把本集标为待审；审稿在对话里说「审一下这集」即可"
+                                    onClick={() => { setMenuOpen(false);
+                                        mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "review"; },
+                                            `第 ${ep.no} 集手动标待审`); setNotice(`第 ${ep.no} 集已标待审；对话里说「审一下这集」我来审`); }}>
+                                    标记本集待审</button>
+                            </>}
                             {ep?.status === "review" && <>
                                 <div className="es-menu-sep" />
                                 <button role="menuitem" title="撤回本集送审，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
@@ -655,10 +648,6 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}</div>
                 <input ref={importRef} type="file" accept=".md,.markdown,.json,.everscript" className="es-hidden"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
-                <button className="es-primary" disabled={!ep || ep.status === "locked"}
-                    title={`把当前集全文经对话队列发给 ${chatTarget.name} 审（收件人跟随对话区对话对象），意见回对话区；定版仍由你拍`}
-                    onClick={() => void sendForReview()}>
-                    送审<span className="es-review-to">· {chatTarget.name}</span></button>
             </header>
 
             <div className="es-tabbar">
