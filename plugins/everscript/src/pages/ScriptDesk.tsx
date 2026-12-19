@@ -46,10 +46,6 @@ const [chat, setChat] = useState<ChatMsg[]>([]);
 const [chatOnline, setChatOnline] = useState<boolean | null>(null);
 const [chatInput, setChatInput] = useState("");
 const [chatTarget, setChatTarget] = useState("Cooper");
-const [chatRatio, setChatRatio] = useState(() => {
-try { const v = Number(localStorage.getItem("everscript:chat-ratio")); return v >= 0.3 && v <= 0.75? v: 0.5;}
-catch { return 0.5;}
-});
 const rightRef = useRef<HTMLElement>(null);
 const [closedSec, setClosedSec] = useState<Record<string, boolean>>(() => {
 try { return JSON.parse(localStorage.getItem("everscript:closed-sec") || "{}");} catch { return {};}
@@ -63,6 +59,17 @@ const secHead = (key: string, title: string) => (
 <button className="es-rsec es-sec-head" aria-expanded={!closedSec[key]} onClick={() => toggleSec(key)}>
 <ChevronRight size={12} className={`es-chev${closedSec[key] ? "" : " es-open"}`} />{title}
 </button>);
+const [rightTab, setRightTab] = useState<"detail" | "chat">(() => {
+try { return localStorage.getItem("everscript:right-tab") === "chat"? "chat": "detail";} catch { return "detail";}
+});
+const [seenChat, setSeenChat] = useState(0);
+const switchRightTab = (t: "detail" | "chat") => {
+setRightTab(t);
+try { localStorage.setItem("everscript:right-tab", t);} catch { /* 偏好不可写只影响下次 */ }
+if (t === "chat") setSeenChat(chat.length);
+};
+useEffect(() => { if (rightTab === "chat") setSeenChat(chat.length); }, [chat, rightTab]);
+const chatUnread = rightTab !== "chat" && chat.length > seenChat && chat[chat.length - 1]?.role !== "user";
 const [rightCollapsed, setRightCollapsed] = useState(() => {
 try { return localStorage.getItem("everscript:right-collapsed") === "1";} catch { return false;}
 });
@@ -82,17 +89,6 @@ const move = (ev: PointerEvent) => {
 const w = Math.round(Math.min(maxW, Math.max(320, box.right - ev.clientX)));
 setRightWidth(w);
 try { localStorage.setItem("everscript:right-width", String(w));} catch { /* 偏好不可写只影响下次 */ }
-};
-const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);};
-window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
-};
-const dragDivider = (e: React.PointerEvent) => {
-e.preventDefault();
-const box = rightRef.current?.getBoundingClientRect(); if (!box) return;
-const move = (ev: PointerEvent) => {
-const ratio = Math.min(0.75, Math.max(0.3, (box.bottom - ev.clientY) / box.height));
-setChatRatio(ratio);
-try { localStorage.setItem("everscript:chat-ratio", String(ratio));} catch { /* 偏好不可写只影响下次 */ }
 };
 const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);};
 window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
@@ -638,13 +634,20 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     <div className="es-rail">
                         <button aria-label="展开右栏" title="展开右栏（详情 + 对话）" onClick={toggleRight}>
                             <PanelRightOpen size={16} /></button>
-                        <button aria-label="展开对话" title="展开对话" onClick={toggleRight}>
+                        <button aria-label="展开对话" title="展开对话" onClick={() => { toggleRight(); switchRightTab("chat"); }}>
                             <MessageSquare size={16} /></button>
                     </div>
                 ) : <>
-                <button className="es-collapse-btn" aria-label="收起右栏" title="收起右栏，给中栏让路"
-                    onClick={toggleRight}><PanelRightClose size={15} /></button>
-                <div className="es-detail">
+                <div className="es-right-tabs" role="tablist" aria-label="右栏">
+                    <button role="tab" aria-selected={rightTab === "detail"}
+                        className={rightTab === "detail" ? "es-on" : ""} onClick={() => switchRightTab("detail")}>详情</button>
+                    <button role="tab" aria-selected={rightTab === "chat"}
+                        className={rightTab === "chat" ? "es-on" : ""} onClick={() => switchRightTab("chat")}>
+                        对话{chatUnread && <span className="es-unread" aria-label="有新回复" />}</button>
+                    <button className="es-collapse-btn" aria-label="收起右栏" title="收起右栏，给中栏让路"
+                        onClick={toggleRight}><PanelRightClose size={15} /></button>
+                </div>
+                {rightTab === "detail" && <div className="es-detail">
                     {tab === "assets" ? (asset ? (
                         <>
                             <h3>{asset.name} <span className={badgeCls(asset.status)}>{STATUS_LABEL[asset.status]}</span></h3>
@@ -825,11 +828,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         </>
                         </>
                     ) : <div className="es-empty">选一镜看详情。还没有镜就先在分镜页加镜，或载入示例。</div>}
-                </div>
-                <div className="es-divider" role="separator" aria-orientation="horizontal"
-                    aria-label="拖动调整详情与对话高度" title="拖动调整详情 / 对话高度"
-                    onPointerDown={dragDivider} />
-                <div className="es-chatbox" style={{ height: `${chatRatio * 100}%` }}>
+                </div>}
+                {rightTab === "chat" && <div className="es-chatbox">
                     <div className="es-chat-head">
                         <div className="es-chat-title">对话
                             <div className="es-who-tabs">
@@ -879,7 +879,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <Send size={13} />发送</button>
                         </div>
                     </div>
-                </div>
+                </div>}
                 </>}
             </aside>
             </div>

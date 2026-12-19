@@ -296,3 +296,13 @@ button.es-sec-head:hover{color:var(--es-fg);background:rgba(255,255,255,.04)}
 .es-rail button{border:none;padding:7px;color:var(--es-muted)}
 .es-rail button:hover{color:var(--es-gold)}
 .es-detail{padding-right:34px}
+
+/* 1.0.4 定调：右栏详情/对话页签各占全高，取消上下分隔条 */
+.es-right-tabs{flex:none;display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--es-soft)}
+.es-right-tabs>button[role="tab"]{border:none;border-radius:7px;padding:6px 18px;font-size:13px;color:var(--es-muted);position:relative}
+.es-right-tabs>button[role="tab"]:hover{color:var(--es-fg)}
+.es-right-tabs>button[role="tab"].es-on{background:var(--es-card);color:var(--es-fg);font-weight:600}
+.es-unread{position:absolute;top:5px;right:7px;width:7px;height:7px;border-radius:50%;background:var(--es-gold)}
+.es-right-tabs .es-collapse-btn{position:static;margin-left:auto}
+.es-chatbox{flex:1;height:auto;min-height:0}
+.es-detail{padding-right:18px}
