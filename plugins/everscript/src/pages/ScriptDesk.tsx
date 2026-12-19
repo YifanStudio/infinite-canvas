@@ -1,7 +1,7 @@
 // EverScript 剧本台页面：集/场/镜管理、审阅门与定版锁、资产引用、看板、
 // 右侧对话栏直连本机队列服务（127.0.0.1:18741，Cooper hook 轮询回复）。
 import { useCallback, useEffect, useMemo, useRef, useState} from "react";
-import { BookOpenText, Check, ChevronRight, Copy, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Send, Trash2, Undo2, Upload, X} from "lucide-react";
+import { ArrowLeft, BookOpenText, Check, ChevronRight, Copy, Cpu, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Search, Send, Sparkles, Trash2, Undo2, Upload, X} from "lucide-react";
 import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
@@ -10,9 +10,24 @@ sampleProject, uid, unfinalizedRefs, validateProject,
 type Asset, type AssetKind, type PromptKind, type ScriptProject, type Shot, type Status,
 } from "../core/model";
 import { COOPER, PERMISSION_LABEL, contactsSignature, loadContacts, type Contact } from "../core/contacts";
+import { SKILL_GROUPS, type SkillItem } from "../core/skills";
 
 export const SCRIPT_DOMAIN = "script";
 const AUTOSAVE_KEY = "everscript:project";
+const LIBRARY_KEY = "everscript:library";
+type LibFilter = "all" | "doing" | "pending" | "locked" | "archived";
+const STARTERS = [
+    { title: "从一个点子写剧本", sub: "一句话想法 → 前提与大纲", prompt: "【起点：从一个点子写剧本】我想从一个点子开始。先问我点子是什么，再按前提·主题·戏核帮我整理成短剧设定，给 2–3 个方向让我拍板，不要直接写全集。" },
+    { title: "从上传剧本开始", sub: "导入整集，润色拆镜", prompt: "【起点：从上传剧本开始】我会用顶栏「导入」把剧本导入剧本创作。导入后请先通读，按审稿标准给意见，再提拆场拆镜方案，改稿只作待审建议。" },
+    { title: "从爆款拆解开始", sub: "贴链接，拆它怎么做的", prompt: "【起点：从爆款拆解开始】我会贴一个爆款短剧链接/简介。只拆感觉与方法（钩子、反差、节奏、哭点），世界观人物案件造型全部原创，不照搬。" },
+    { title: "从资产拆解开始", sub: "提取角色场景道具", prompt: "【起点：从资产拆解开始】请从当前剧本提取全部角色、场景、道具，列成资产清单并标状态；人物资产守设计在前、生成在后，先小传与妆造卡。" },
+    { title: "从角色设计开始", sub: "小传 → 妆造卡 → 定版", prompt: "【起点：从角色设计开始】帮我设计一个角色：先人物小传/身份，再妆造卡让我裁定，再道具卡与任务提示词定版，最后才生成。不要跳步抽脸。" },
+];
+type ModelCap = "text" | "image" | "video" | "audio";
+const MODEL_CAPS: { cap: ModelCap; label: string }[] = [
+    { cap: "text", label: "剧本" }, { cap: "image", label: "图片" },
+    { cap: "video", label: "视频" }, { cap: "audio", label: "音频" },
+];
 type Tab = "script" | "shots" | "assets" | "board";
 type AssetSort = "refs" | "status" | "recent";
 const ASSET_SORT_LABEL: Record<AssetSort, string> = { refs: "常用", status: "状态", recent: "最近修改" };
@@ -27,8 +42,23 @@ const a = document.createElement("a"); a.href = url; a.download = name; a.click(
 setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+const pushProjectUrl = (id: string | null) => {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("project", id); else url.searchParams.delete("project");
+    window.history.pushState(null, "", url);
+};
 function ScriptDesk({ ctx}: PluginPageProps) {
-const [project, setProject] = useState<ScriptProject>(() => createProject("未命名项目"));
+const [projects, setProjects] = useState<ScriptProject[]>(() => [createProject("未命名项目")]);
+const [activeId, setActiveId] = useState<string | null>(null);
+const [archived, setArchived] = useState<Record<string, boolean>>({});
+const [view, setView] = useState<"overview" | "desk">("overview");
+const [libFilter, setLibFilter] = useState<LibFilter>("all");
+const [newName, setNewName] = useState("");
+const project = projects.find((x) => x.id === activeId) ?? projects[0];
+const setProject = useCallback((p: ScriptProject) => {
+    setProjects((prev) => prev.some((x) => x.id === p.id) ? prev.map((x) => x.id === p.id ? p : x) : [...prev, p]);
+    setActiveId(p.id);
+}, []);
 const [loaded, setLoaded] = useState(false);
 const [epId, setEpId] = useState<string | null>(null);
 const [expandedEpId, setExpandedEpId] = useState<string | null>(null);
@@ -54,6 +84,20 @@ const [online, setOnline] = useState<Record<string, boolean | null>>({});
 const chat = threads[chatTarget.id]?? EMPTY_CHAT;
 const chatOnline = online[chatTarget.id]?? null;
 const [chatInput, setChatInput] = useState("");
+const [toolPanel, setToolPanel] = useState<null | "skills" | "models">(null);
+const [showStarters, setShowStarters] = useState(false);
+const [skillCat, setSkillCat] = useState("全部");
+const [skillQuery, setSkillQuery] = useState("");
+const [selSkill, setSelSkill] = useState<(SkillItem & { cat: string }) | null>(null);
+const [modelCap, setModelCap] = useState<ModelCap>("text");
+const [modelList, setModelList] = useState<{ value: string; label: string }[] | null>(null);
+const [modelErr, setModelErr] = useState("");
+const [modelSel, setModelSel] = useState<Record<string, string>>(() => {
+    try { return JSON.parse(localStorage.getItem("everscript:model-sel") || "{}"); } catch { return {}; }
+});
+const [modelRatio, setModelRatio] = useState("9:16");
+const [modelDur, setModelDur] = useState("5");
+const [generating, setGenerating] = useState(false);
 const selectContact = (id: string) => {
 setChatTargetId(id);
 try { localStorage.setItem("everscript:chat-target", id);} catch { /* 本机配置不可写只影响下次打开 */ }
@@ -139,9 +183,18 @@ projectDataOk.current = true;
 initial = validateProject(snap?.value);
 } catch { projectDataOk.current = false;}
 if (!initial) initial = validateProject(await ctx.storage.get(AUTOSAVE_KEY).catch(() => null));
+const lib = await ctx.storage.get<{ projects: unknown[]; archived?: Record<string, boolean> }>(LIBRARY_KEY).catch(() => null);
 if (cancelled) return;
-const p = initial?? createProject("未命名项目");
-setProject(p); setLoaded(true);
+const libProjects = (lib?.projects ?? []).map((x) => validateProject(x)).filter((x): x is ScriptProject => !!x);
+// 老单项目数据迁移为第一部剧，不丢数据；库里已有则以库为准。
+const list = libProjects.length ? libProjects : [initial ?? createProject("未命名项目")];
+if (initial && libProjects.length && !libProjects.some((x) => x.id === initial!.id)
+    && initial.episodes.some((e) => e.scenes.some((sc) => sc.shots.length))) list.unshift(initial);
+setProjects(list); setArchived(lib?.archived ?? {});
+const wanted = new URLSearchParams(window.location.search).get("project");
+const p = list.find((x) => x.id === wanted) ?? list[0];
+setActiveId(p.id); setLoaded(true);
+if (wanted && p.id === wanted) setView("desk");
 const ep = p.episodes[0]; const scene = ep?.scenes.find((s) => s.shots.length)?? ep?.scenes[0];
 setEpId(ep?.id?? null); setExpandedEpId(ep?.id?? null); setSceneId(scene?.id?? null); setShotId(scene?.shots[0]?.id?? null);
 })();
@@ -150,7 +203,10 @@ return () => { cancelled = true;};
 // eslint-disable-next-line react-hooks/exhaustive-deps
 }, []);
 
+const projectsRef = useRef(projects); projectsRef.current = projects;
+const archivedRef = useRef(archived); archivedRef.current = archived;
 const persist = useCallback(async (p: ScriptProject) => {
+await ctx.storage.set(LIBRARY_KEY, { projects: projectsRef.current, archived: archivedRef.current }).catch(() => {});
 await ctx.storage.set(AUTOSAVE_KEY, p).catch(() => {});
 if (projectDataOk.current!== false) {
 try { await ctx.projectData.save(SCRIPT_DOMAIN, p, [], []); projectDataOk.current = true;}
@@ -161,7 +217,20 @@ useEffect(() => {
 if (!loaded) return;
 const t = setTimeout(() => void persist(project), 600);
 return () => clearTimeout(t);
-}, [project, loaded, persist]);
+}, [projects, archived, project, loaded, persist]);
+// 地址即状态：?project=<id> 直达/刷新恢复对应剧；无参数（左栏点剧本创作）回总览。
+useEffect(() => {
+    if (!loaded) return;
+    const sync = () => {
+        const wanted = new URLSearchParams(window.location.search).get("project");
+        if (wanted && projectsRef.current.some((x) => x.id === wanted)) {
+            setActiveId(wanted); setView("desk");
+        } else if (!wanted) setView("overview");
+    };
+    window.addEventListener("popstate", sync);
+    const t = setInterval(sync, 800);
+    return () => { window.removeEventListener("popstate", sync); clearInterval(t); };
+}, [loaded]);
 
 /** 所有修改走这里：克隆后改，统一更新时间。 */
 const mutate = useCallback((fn: (p: ScriptProject) => void, history?: string) => {
@@ -228,16 +297,53 @@ const r = await fetch(`http://${contact.host}/send`, { method: "POST", headers: 
 body: JSON.stringify({ text, context}), signal: AbortSignal.timeout(5000)});
 if (!r.ok) throw new Error(String(r.status));
 };
-const sendChat = async () => {
-const text = chatInput.trim(); if (!text) return;
+const sendChat = async (override?: string) => {
+const raw = (override ?? chatInput).trim(); if (!raw) return;
+const text = selSkill
+    ? `【技能：${selSkill.name}（${selSkill.cat}）】${selSkill.desc}。请按这个岗位/技能处理下面这件事${selSkill.cat === "导演" ? "（导演点名制：只用这一套）" : ""}，产物只作待审建议。\n${raw}`
+    : raw;
 try {
 await postQueue(chatTarget, text, contextLabel);
-setChatInput(""); setOnline((prev) => ({...prev, [chatTarget.id]: true})); void refreshChat();
+if (!override) setChatInput(""); setOnline((prev) => ({...prev, [chatTarget.id]: true})); void refreshChat();
 setNotice(`已发送给 ${chatTarget.name}，回复会落进对话栏（约十几秒）`);
 } catch {
 setOnline((prev) => ({...prev, [chatTarget.id]: false}));
 setNotice(`${chatTarget.name} 的队列离线，消息没发出去`);
 }
+};
+const openModels = async (cap: ModelCap) => {
+    setModelCap(cap); setToolPanel("models"); setModelList(null); setModelErr("");
+    try {
+        const list = await ctx.models.listModels({ capability: cap });
+        setModelList([...list]);
+        if (!modelSel[cap]) {
+            try { const d = await ctx.models.defaultModel({ capability: cap });
+                if (d) setModelSel((prev) => ({ ...prev, [cap]: d })); } catch { /* 无默认模型 */ }
+        }
+    } catch { setModelList([]); setModelErr("宿主渠道还没配置好这类模型，去设置 → 渠道填 Key 并拉取模型列表。"); }
+};
+const pickModel = (value: string) => {
+    const next = { ...modelSel, [modelCap]: value }; setModelSel(next);
+    try { localStorage.setItem("everscript:model-sel", JSON.stringify(next)); } catch { /* 偏好 */ }
+};
+const generateWithModel = async () => {
+    const prompt = chatInput.trim();
+    if (!prompt || generating) return;
+    const model = modelSel.text;
+    const label = modelList?.find((m) => m.value === model)?.label ?? model ?? "宿主文本模型";
+    setGenerating(true);
+    try {
+        const { text } = await ctx.models.generateText({
+            prompt: `当前上下文：${contextLabel}。项目《${project.name}》。\n${selSkill ? `按技能「${selSkill.name}（${selSkill.cat}）」处理。\n` : ""}${prompt}\n产物只作待审建议，不要声称已定版。`,
+            model: model || undefined,
+        });
+        mutate((p) => { p.pendingDrafts.push({ id: uid(), author: label, createdAt: now(),
+            context: contextLabel, text, state: "pending" }); }, `${label} 出稿转待审对照稿`);
+        setChatInput(""); setToolPanel(null);
+        setNotice(`已用 ${label} 出稿，进待审对照（署名模型名），在制片看板批准或驳回；定版仍由你拍`);
+    } catch {
+        setNotice("文本模型调用失败：多半是渠道未配置或 Key 无效，去设置 → 渠道检查。没有伪造结果。");
+    } finally { setGenerating(false); }
 };
 // 送审：当前集全文+审稿指令经队列发给当前对话对象，成功才置待审；离线不误改状态。
 // 剧本以 Cooper 为主，其他 Muse 意见只作候选，由 Cooper 合并或 Liu 拍板；定版仍只有 Liu。
@@ -374,18 +480,52 @@ if (file.name.endsWith(".json") || file.name.endsWith(".everscript")) {
 try { p = validateProject(JSON.parse(text));} catch { p = null;}
 if (!p) { setNotice("JSON 工程包解析失败，没导入"); return;}
 } else p = importMarkdown(text);
-setProject(p);
+setProject(p); setView("desk"); pushProjectUrl(p.id);
 const e = p.episodes[0]; const s = e?.scenes.find((x) => x.shots.length)?? e?.scenes[0];
 setEpId(e?.id?? null); setExpandedEpId(e?.id?? null); setSceneId(s?.id?? null); setShotId(s?.shots[0]?.id?? null);
 setNotice(`已导入《${p.name}》：${p.episodes.length} 集`);
 };
 const loadSample = () => {
 const p = sampleProject();
-setProject(p);
+setProject(p); setView("desk"); pushProjectUrl(p.id);
 const e = p.episodes[0]; const s = e.scenes[2];
 setEpId(e.id); setExpandedEpId(e.id); setSceneId(s.id); setShotId(s.shots[1].id); setAssetId(p.assets[0]?.id?? null); setTab("shots");
 setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
 };
+
+    const openProject = (p: ScriptProject) => {
+        setActiveId(p.id); setView("desk"); pushProjectUrl(p.id);
+        const e = p.episodes[0]; const sc = e?.scenes.find((x) => x.shots.length) ?? e?.scenes[0];
+        setEpId(e?.id ?? null); setExpandedEpId(e?.id ?? null);
+        setSceneId(sc?.id ?? null); setShotId(sc?.shots[0]?.id ?? null); setAssetId(null);
+    };
+    const createScript = () => {
+        const p = createProject(newName.trim() || "未命名剧本");
+        p.episodes = [newEpisode("1")];
+        setProjects((prev) => [...prev, p]); setNewName(""); openProject(p);
+        setNotice(`已新建《${p.name}》，在对话区选起点卡开工`);
+    };
+    const projStats = (p: ScriptProject) => {
+        const shots = allShots(p);
+        const pending = shots.filter(({ shot: x }) => x.status === "review").length
+            + p.assets.filter((a) => a.status === "review").length
+            + p.pendingDrafts.filter((d) => d.state === "pending").length;
+        const totalUnits = shots.length + p.assets.length;
+        const lockedUnits = shots.filter(({ shot: x }) => x.status === "locked").length
+            + p.assets.filter((a) => a.status === "locked").length;
+        const progress = totalUnits ? Math.round(lockedUnits / totalUnits * 100) : 0;
+        const status: Status = pending ? "review" : totalUnits && progress === 100 ? "locked" : "draft";
+        return { shots: shots.length, pending, progress, status };
+    };
+    const libList = projects.filter((p) => {
+        const st = projStats(p);
+        if (libFilter === "archived") return !!archived[p.id];
+        if (archived[p.id]) return false;
+        if (libFilter === "pending") return st.pending > 0;
+        if (libFilter === "locked") return st.status === "locked";
+        if (libFilter === "doing") return st.status !== "locked";
+        return true;
+    });
 
     const boardCols: { title: string; items: { key: string; title: string; meta: string; go: () => void }[] }[] = [
         { title: "草稿", items: shotsAll.filter(({ shot: s }) => s.status === "draft").map(({ ep: e, scene: sc, shot: s }) => ({
@@ -417,10 +557,63 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
     const awaiting = chatOnline === true && lastMsg?.role === "user";
     const awaitingLong = awaiting && Date.now() / 1000 - lastMsg.ts > 60;
 
+    if (view === "overview") return (
+        <div className="everscript-root">
+            <div className="es-overview">
+                <div className="es-ov-head">
+                    <div><h1>剧本创作</h1><p>全部剧本项目 · 点卡进入该剧的集 / 场 / 镜工作台</p></div>
+                    <div className="es-ov-actions">
+                        <input value={newName} placeholder="新剧名（可空）" aria-label="新剧名"
+                            onChange={(e) => setNewName(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter") createScript(); }} />
+                        <button className="es-primary" onClick={createScript}><Plus size={14} />新建剧本</button>
+                        <button onClick={() => importRef.current?.click()}><Upload size={13} />导入剧本</button>
+                        <button onClick={loadSample}>载入示例</button>
+                        <input ref={importRef} type="file" accept=".md,.markdown,.json,.everscript" className="es-hidden"
+                            onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
+                    </div>
+                </div>
+                <div className="es-ov-filters" role="tablist" aria-label="剧本筛选">
+                    {([["all", "全部"], ["doing", "进行中"], ["pending", "待我拍板"], ["locked", "已定版"], ["archived", "已归档"]] as [LibFilter, string][]).map(([f, label]) => (
+                        <button key={f} role="tab" aria-selected={libFilter === f}
+                            className={libFilter === f ? "es-on-pill" : ""} onClick={() => setLibFilter(f)}>{label}</button>
+                    ))}
+                </div>
+                <div className="es-ov-grid">
+                    {libList.map((p, i) => { const st = projStats(p); return (
+                        <article key={p.id} className="es-ov-card" onClick={() => openProject(p)}
+                            tabIndex={0} role="button" aria-label={`打开《${p.name}》`}
+                            onKeyDown={(e) => { if (e.key === "Enter") openProject(p); }}>
+                            <div className={`es-ov-cover es-cover-${i % 4}`}><b>{p.name}</b></div>
+                            <div className="es-ov-body">
+                                <div className="es-ov-tags">
+                                    <span className={badgeCls(st.status)}>{archived[p.id] ? "已归档" : st.pending ? "待拍板" : STATUS_LABEL[st.status]}</span>
+                                    {p.arcs[0] && <span className="es-badge">{p.arcs[0].title}</span>}
+                                </div>
+                                <p>{p.episodes.length} 集 · {st.shots} 镜 · 资产 {p.assets.length}
+                                    {st.pending ? ` · 待拍板 ${st.pending}` : " · 待拍板：无"}</p>
+                                <div className="es-ov-bar"><i style={{ width: `${st.progress}%` }} /></div>
+                                <div className="es-ov-foot"><span>进度 {st.progress}% · {p.updatedAt.slice(0, 10)} 更新</span>
+                                    <button onClick={(e) => { e.stopPropagation();
+                                        setArchived((prev) => ({ ...prev, [p.id]: !prev[p.id] })); }}>
+                                        {archived[p.id] ? "取消归档" : "归档"}</button></div>
+                            </div>
+                        </article>); })}
+                    <button className="es-ov-new" onClick={createScript}>
+                        <Plus size={30} /><b>新建剧本</b><span>从点子、上传剧本或爆款拆解开始</span>
+                    </button>
+                </div>
+                {!libList.length && <p className="es-empty">这个筛选下还没有剧本。</p>}
+            </div>
+            {notice && <div className="es-notice">{notice}</div>}
+        </div>
+    );
+
     return (
         <div className="everscript-root">
             <header className="es-topbar">
-                <div className="es-brand">EverScript <span>剧本台</span></div>
+                <button onClick={() => { setView("overview"); pushProjectUrl(null); }} title="返回全部剧本"><ArrowLeft size={13} />全部剧本</button>
+                <div className="es-brand">EverScript <span>剧本创作</span></div>
                 <input className="es-proj-name" value={project.name} aria-label="项目名"
                     onChange={(e) => mutate((p) => { p.name = e.target.value; })} />
                 {ep && <span className="es-cur-ep">当前 <b>第 {ep.no} 集《{ep.title}》</b><span className={badgeCls(ep.status)}>{STATUS_LABEL[ep.status]}</span></span>}
@@ -446,7 +639,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
             </header>
 
             <div className="es-tabbar">
-                <nav className="es-tabs" role="tablist" aria-label="剧本台页签">
+                <nav className="es-tabs" role="tablist" aria-label="剧本创作页签">
                     {([["script", "剧本"], ["shots", "分镜"], ["assets", "资产"], ["board", "制片看板"]] as [Tab, string][]).map(([t, label]) => (
                         <button key={t} role="tab" aria-selected={tab === t}
                             className={`es-tab${tab === t ? " es-active" : ""}`} onClick={() => setTab(t)}>
@@ -903,7 +1096,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}
                             {chatTarget.role ? ` · ${chatTarget.role}` : ""} · 权限：{PERMISSION_LABEL[chatTarget.permission]}
                             {chatTarget.permission === "split" && "（本批只标记，不自动落镜）"}
-                            {chatTarget.permission === "read" && "（回复只展示）"} · 通讯录配置在设置 → Agent配置 · DeepSeek 未接入（后续）</div>
+                            {chatTarget.permission === "read" && "（回复只展示）"} · 通讯录配置在设置 → Agent配置 · 文本模型在下方「模型」面板选，出稿进待审</div>
                     </div>
                     {chatOnline === false && (
                         <p className="es-offline">{chatTarget.builtin
@@ -911,7 +1104,15 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             : `${chatTarget.name} 未连接：对方队列没开通、没在跑，或不在同一 Tailscale 私有网。把开通指引发给对方，对方队列起来后这里会自动变已连接。`}</p>
                     )}
                     <div className="es-chat-log" ref={chatLogRef}>
-                        {chat.length === 0 && chatOnline && <div className="es-empty">暂无消息。发一句试试，自动带当前上下文。</div>}
+                        {(chat.length === 0 || showStarters) && <div className="es-starters">
+                            <h3>和 {chatTarget.name} 聊聊创作想法</h3>
+                            <p>自动带当前集 / 场 / 镜上下文 · 产物只进待审，定版由你拍</p>
+                            {STARTERS.map((st) => (
+                                <button key={st.title} className="es-starter" onClick={() => void sendChat(st.prompt)}>
+                                    <span><b>{st.title}</b><small>{st.sub}</small></span><ChevronRight size={15} />
+                                </button>
+                            ))}
+                        </div>}
                         {chat.slice(-30).map((m, i, arr) => {
                             const prev = arr[i - 1];
                             const showCtx = m.role === "user" && m.context &&
@@ -942,8 +1143,74 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </div>
                         )}
                     </div>
+                    {toolPanel === "skills" && <div className="es-toolpanel" role="dialog" aria-label="技能货架">
+                        <div className="es-tp-head"><b>技能货架</b>
+                            <span className="es-tp-search"><Search size={13} />
+                                <input value={skillQuery} placeholder="搜索技能" aria-label="搜索技能"
+                                    onChange={(e) => setSkillQuery(e.target.value)} /></span>
+                            <button onClick={() => setToolPanel(null)} aria-label="关闭技能货架"><X size={14} /></button></div>
+                        <div className="es-tp-cats">
+                            {["全部", ...SKILL_GROUPS.map((g) => g.cat)].map((c) => (
+                                <button key={c} className={skillCat === c ? "es-on" : ""} onClick={() => setSkillCat(c)}>{c}</button>
+                            ))}
+                        </div>
+                        <div className="es-tp-list">
+                            {SKILL_GROUPS.filter((g) => skillCat === "全部" || g.cat === skillCat).map((g) => (
+                                <div key={g.cat}><div className="es-tp-cat">{g.cat}{g.note && <span> · {g.note}</span>}</div>
+                                    {g.items.filter((it) => !skillQuery || `${it.name}${it.desc}${it.id}`.includes(skillQuery)).map((it) => (
+                                        <button key={it.id} className={`es-tp-item${selSkill?.id === it.id ? " es-on" : ""}`}
+                                            onClick={() => { setSelSkill({ ...it, cat: g.cat }); setToolPanel(null); }}>
+                                            <b>{it.name}</b><small>{it.desc}</small></button>
+                                    ))}</div>
+                            ))}
+                        </div>
+                    </div>}
+                    {toolPanel === "models" && <div className="es-toolpanel" role="dialog" aria-label="模型面板">
+                        <div className="es-tp-head"><b>模型</b><span className="es-tp-note">走宿主渠道配置，设置里管 Key</span>
+                            <button onClick={() => setToolPanel(null)} aria-label="关闭模型面板"><X size={14} /></button></div>
+                        <div className="es-tp-cats">
+                            {MODEL_CAPS.map(({ cap, label }) => (
+                                <button key={cap} className={modelCap === cap ? "es-on" : ""}
+                                    onClick={() => void openModels(cap)}>{label}</button>
+                            ))}
+                        </div>
+                        {modelList === null ? <p className="es-empty">正在读取宿主渠道模型…</p>
+                        : modelList.length === 0 ? <p className="es-empty">{modelErr || "这类模型还没配置，去设置 → 渠道填 Key 并拉取模型列表。"}</p>
+                        : <div className="es-tp-list">{modelList.map((m) => (
+                            <button key={m.value} className={`es-tp-item${modelSel[modelCap] === m.value ? " es-on" : ""}`}
+                                onClick={() => pickModel(m.value)}>
+                                <b>{m.label}</b><small>{modelSel[modelCap] === m.value ? "当前选用" : "点选为当前模型"}</small></button>
+                        ))}</div>}
+                        {(modelCap === "image" || modelCap === "video") && <div className="es-tp-params">
+                            <span>画面比例</span>
+                            {["9:16", "16:9", "1:1", "4:5", "21:9"].map((r) => (
+                                <button key={r} className={modelRatio === r ? "es-on" : ""} onClick={() => setModelRatio(r)}>{r}</button>
+                            ))}
+                            {modelCap === "video" && <><span>时长</span>
+                                {["4", "5", "10", "15"].map((d) => (
+                                    <button key={d} className={modelDur === d ? "es-on" : ""} onClick={() => setModelDur(d)}>{d}秒</button>
+                                ))}</>}
+                            <small>参数随下一次生成任务带上（画布生成节点同口径）</small>
+                        </div>}
+                        {modelCap === "text" && <button className="es-primary es-gen" disabled={!chatInput.trim() || generating}
+                            onClick={() => void generateWithModel()}>
+                            {generating ? "生成中…" : "用所选文本模型出稿 → 待审对照"}</button>}
+                    </div>}
                     <div className="es-chat-in">
-                        <span className="es-ctx-chip">当前上下文：{contextLabel}</span>
+                        <span className="es-ctx-chip">当前上下文：{contextLabel}
+                            {selSkill && <> · 技能：{selSkill.name}
+                                <button className="es-chip-x" aria-label="取消技能" onClick={() => setSelSkill(null)}><X size={11} /></button></>}
+                            {modelSel.text && <> · 文本模型已选</>}</span>
+                        <div className="es-chat-tools">
+                            <button className={showStarters ? "es-on" : ""}
+                                onClick={() => setShowStarters((v) => !v)}>起点卡</button>
+                            <button className={toolPanel === "skills" ? "es-on" : ""}
+                                onClick={() => setToolPanel(toolPanel === "skills" ? null : "skills")}>
+                                <Sparkles size={13} />技能</button>
+                            <button className={toolPanel === "models" ? "es-on" : ""}
+                                onClick={() => toolPanel === "models" ? setToolPanel(null) : void openModels(modelCap)}>
+                                <Cpu size={13} />模型</button>
+                        </div>
                         <div className="es-input-row">
                             <textarea value={chatInput} rows={2} aria-label={`跟 ${chatTarget.name} 说`}
                                 placeholder={`跟 ${chatTarget.name} 说…（自动带${shot ? `镜 ${shot.no}` : "当前场"}上下文）`}
@@ -964,7 +1231,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
 
 export const scriptDeskPage: PluginPage = {
     id: "everscript:desk",
-    title: "剧本台",
+    title: "剧本创作",
     icon: <BookOpenText size={16} />,
     navigation: true,
     Content: ScriptDesk,

@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { maxSatisfying, satisfies } from "semver";
 
-// 默认下载源走 jsDelivr 镜像（raw.githubusercontent.com 国内直连不稳定），失败自动回退 raw 原地址。
-export const DEFAULT_PLUGIN_REGISTRY = "https://cdn.jsdelivr.net/gh/basketikun/infinite-canvas@plugins-dist-v1/index.json";
+// 默认下载源用官方原地址（Liu 拍板不用镜像做默认）；用户手动填的地址不强制覆盖。
+export const DEFAULT_PLUGIN_REGISTRY = "https://raw.githubusercontent.com/basketikun/infinite-canvas/plugins-dist-v1/index.json";
 /** 宿主提供的插件 API 版本；插件版本声明的 pluginApi 必须与之相等才可安装。 */
 export const PLUGIN_API_VERSION = 3;
 export const PLUGIN_PACKAGE_MAX_BYTES = 30 * 1024 * 1024;
@@ -107,7 +107,7 @@ export const pluginErrorMessages = {
     PLUGIN_INVALID: "这个软件包不是可用的画布插件，请检查包名和版本。",
     PLUGIN_INCOMPATIBLE: "这个插件暂时没有适配当前软件版本的版本，请更新软件后再安装。",
     PLUGIN_DOWNLOAD_FAILED: "无法获取插件，请检查下载源地址和网络后重试。",
-    PLUGIN_NETWORK_FAILED: "插件下载源连接失败（网络或代理问题），已尝试镜像与原地址，请检查网络/代理后重试。",
+    PLUGIN_NETWORK_FAILED: "插件下载源连接失败（网络或代理问题），请检查网络/代理后重试。",
     PLUGIN_REGISTRY_INVALID: "插件下载源地址无效或返回内容不对，请检查设置里的下载源地址。",
     PLUGIN_INSTALL_FAILED: "插件安装未完成，请检查插件名称、版本和下载源后重试。",
     PLUGIN_PACKAGE_TOO_LARGE: "插件包超过 30 MB，请精简素材后重试。",
@@ -221,10 +221,10 @@ export function readPluginArchive(files: Map<string, Uint8Array>) {
 
 type FetchResource = (url: string, signal?: AbortSignal) => Promise<Response>;
 
-/** GitHub 资源的双源地址：jsDelivr 镜像优先，raw 原地址回退；非 GitHub 地址只试本身。 */
+/** 配置地址优先（默认官方原地址；手动填的镜像不被覆盖），失败才试另一形态兜底。 */
 export function pluginResourceUrls(url: string): string[] {
     const raw = url.match(/^https:\/\/raw\.githubusercontent\.com\/([^/]+)\/([^/]+)\/([^/]+)\/(.+)$/);
-    if (raw) return [`https://cdn.jsdelivr.net/gh/${raw[1]}/${raw[2]}@${raw[3]}/${raw[4]}`, url];
+    if (raw) return [url, `https://cdn.jsdelivr.net/gh/${raw[1]}/${raw[2]}@${raw[3]}/${raw[4]}`];
     const mirror = url.match(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([^/]+)\/([^@/]+)@([^/]+)\/(.+)$/);
     if (mirror) return [url, `https://raw.githubusercontent.com/${mirror[1]}/${mirror[2]}/${mirror[3]}/${mirror[4]}`];
     return [url];

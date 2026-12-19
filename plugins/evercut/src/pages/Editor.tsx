@@ -1,9 +1,9 @@
-// EverCut 剪辑台页面：复用 evercut/src/renderer/src/App.tsx 的界面与交互，
+// EverCut 剪辑工作室页面：复用 evercut/src/renderer/src/App.tsx 的界面与交互，
 // 适配插件环境——无 window.evercut，素材走 File/objectURL 与画布节点 media.read，
 // 工程走 ctx.projectData（无项目作用域时回退 ctx.storage），导出改为下载 .evercut 工程文件。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Captions, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
+    ArrowLeft, Captions, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
     Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff, Diamond, Palette, X, Clapperboard, AlertTriangle, CheckCircle2, ListChecks,
 } from "lucide-react";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
@@ -127,7 +127,15 @@ function applyLutToCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement, lu
 }
 
 function Editor({ ctx }: PluginPageProps) {
-    const [project, setProject] = useState<Project>(() => createProject("未命名工程"));
+    const [projects, setProjects] = useState<Project[]>(() => [createProject("未命名工程")]);
+    const [activeId, setActiveId] = useState<string | null>(null);
+    const [view, setView] = useState<"overview" | "editor">("overview");
+    const [newName, setNewName] = useState("");
+    const project = projects.find((x) => x.id === activeId) ?? projects[0];
+    const setProject = useCallback((p: Project) => {
+        setProjects((prev) => prev.some((x) => x.id === p.id) ? prev.map((x) => x.id === p.id ? p : x) : [...prev, p]);
+        setActiveId(p.id);
+    }, []);
     const [loaded, setLoaded] = useState(false);
     const [selected, setSelected] = useState<string | null>(null);
     const [playhead, setPlayhead] = useState(0);
@@ -205,7 +213,9 @@ function Editor({ ctx }: PluginPageProps) {
     const redo = () => { const next = redoStack.current.pop(); if (!next) return; undoStack.current.push(projectRef.current); setProject(next); };
 
     // ---- 工程保存：优先 projectData（随画布项目），无项目作用域抛错则回退 storage ----
+    const projectsRef2 = useRef(projects); projectsRef2.current = projects;
     const persist = useCallback(async (p: Project, explicit: boolean) => {
+        await ctx.storage.set("evercut:library", { projects: projectsRef2.current }).catch(() => {});
         await ctx.storage.set(PROJECT_AUTOSAVE_KEY, p).catch(() => {});
         if (projectDataOkRef.current !== false) {
             try {
@@ -224,7 +234,20 @@ function Editor({ ctx }: PluginPageProps) {
         if (!loaded) return;
         const timer = setTimeout(() => void persist(project, false), 800);
         return () => clearTimeout(timer);
-    }, [project, loaded, persist]);
+    }, [projects, project, loaded, persist]);
+    // 地址即状态：?project=<id> 直达/刷新恢复对应工程；无参数回总览。
+    useEffect(() => {
+        if (!loaded) return;
+        const sync = () => {
+            const wanted = new URLSearchParams(window.location.search).get("project");
+            if (wanted && projectsRef2.current.some((x) => x.id === wanted)) {
+                setActiveId(wanted); setView("editor");
+            } else if (!wanted) setView("overview");
+        };
+        window.addEventListener("popstate", sync);
+        const t = setInterval(sync, 800);
+        return () => { window.removeEventListener("popstate", sync); clearInterval(t); };
+    }, [loaded]);
 
     // ---- 画布节点加入：media.read 读 Blob 转 objectURL，asset.source 记节点引用 ----
     const addCanvasItems = useCallback(async (items: PendingNode[], base: Project): Promise<{ project: Project; added: number; failed: string[] }> => {
@@ -330,9 +353,9 @@ function Editor({ ctx }: PluginPageProps) {
             setCanvasHint(nodes.length ? "" : "当前画布没有带媒体的视频节点。");
         } catch {
             // 页面作用域通常不绑定画布项目，ctx.canvas() 会抛错；
-            // 节点加入的主链路是画布里点「加入 EverCut 时间线」走待加入队列。
+            // 节点加入的主链路是画布里点「加入剪辑工作室时间线」走待加入队列。
             setCanvasNodes([]);
-            setCanvasHint("此页面未绑定画布项目：在画布里选中视频节点，点工具条/右键「加入 EverCut 时间线」，再回来即自动上轨。");
+            setCanvasHint("此页面未绑定画布项目：在画布里选中视频节点，点工具条/右键「加入剪辑工作室时间线」，再回来即自动上轨。");
         }
     }, [ctx]);
 
@@ -352,9 +375,17 @@ function Editor({ ctx }: PluginPageProps) {
                 const saved = await ctx.storage.get<Project>(PROJECT_AUTOSAVE_KEY).catch(() => null);
                 if (saved?.schemaVersion === 1) initial = saved;
             }
+            const lib = await ctx.storage.get<{ projects: Project[] }>("evercut:library").catch(() => null);
             if (cancelled) return;
-            let current = initial ?? createProject("未命名工程");
-            setProject(current);
+            const libProjects = (lib?.projects ?? []).filter((x) => x?.schemaVersion === 1);
+            const list = libProjects.length ? libProjects : [initial ?? createProject("未命名工程")];
+            if (initial && libProjects.length && !libProjects.some((x) => x.id === initial!.id)
+                && initial.clips.length) list.unshift(initial);
+            setProjects(list);
+            const wanted = new URLSearchParams(window.location.search).get("project");
+            let current = list.find((x) => x.id === wanted) ?? list[0];
+            setActiveId(current.id);
+            if (wanted && current.id === wanted) setView("editor");
             setLoaded(true);
             refreshCanvasNodes();
             await restoreSourceUrls(current);
@@ -564,7 +595,7 @@ function Editor({ ctx }: PluginPageProps) {
             Object.values(urlsRef.current).forEach((u) => URL.revokeObjectURL(u));
             urlsRef.current = {}; setUrls({});
             undoStack.current = []; redoStack.current = [];
-            setProject(parsed); setPlayhead(0); setSelected(null);
+            setProject(parsed); setView("editor"); { const u = new URL(window.location.href); u.searchParams.set("project", parsed.id); window.history.pushState(null, "", u); } setPlayhead(0); setSelected(null);
             await restoreSourceUrls(parsed);
             setNotice("工程已导入；本机存过的素材自动恢复，其余点「重新关联」按文件名批量恢复");
         } catch (err) {
@@ -911,6 +942,70 @@ function Editor({ ctx }: PluginPageProps) {
 
     const timelineWidth = Math.max(900, (total + fps * 5) * pxPerFrame);
     const missingCount = project.assets.filter((a) => !urls[a.id]).length;
+    const openCutProject = (p: Project) => {
+        setActiveId(p.id); setView("editor"); setPlayhead(0); setSelected(null);
+        const url = new URL(window.location.href);
+        url.searchParams.set("project", p.id);
+        window.history.pushState(null, "", url);
+        void restoreSourceUrls(p);
+    };
+    const createCutProject = () => {
+        const p = createProject(newName.trim() || "未命名工程");
+        setProjects((prev) => [...prev, p]); setNewName(""); openCutProject(p);
+    };
+    if (view === "overview") return (
+        <div className="evercut-root">
+            <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
+            <div className="evercut-overview">
+                <div className="evercut-ov-head">
+                    <div><h1>剪辑工作室</h1><p>全部剪辑工程 · 点卡进入时间线工作台</p></div>
+                    <div className="evercut-ov-actions">
+                        <input value={newName} placeholder="新工程名（可空）" aria-label="新工程名"
+                            onChange={(e) => setNewName(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === "Enter") createCutProject(); }} />
+                        <button className="evercut-primary" onClick={createCutProject}><Plus size={14} />新建工程</button>
+                        <button onClick={() => projectInputRef.current?.click()}><FolderOpen size={14} />导入工程</button>
+                    </div>
+                </div>
+                <div className="evercut-ov-grid">
+                    {projects.map((p, i) => {
+                        const dur = projectDurationFrames(p) / p.settings.fps;
+                        const defects = p.assets.reduce((n, a) => n + (a.defects?.length ?? 0), 0);
+                        const coverAsset = p.clips.filter((c) => c.trackId === "track_main")
+                            .sort((a, b) => a.startFrame - b.startFrame)
+                            .map((c) => p.assets.find((a) => a.id === c.assetId)).find(Boolean);
+                        const coverUrl = coverAsset && p.id === project.id ? urls[coverAsset.id] : undefined;
+                        return (
+                        <article key={p.id} className="evercut-ov-card" tabIndex={0} role="button"
+                            aria-label={`打开工程《${p.name}》`} onClick={() => openCutProject(p)}
+                            onKeyDown={(e) => { if (e.key === "Enter") openCutProject(p); }}>
+                            <div className={`evercut-ov-cover evercut-cover-${i % 4}`}>
+                                {coverUrl && coverAsset?.kind === "video"
+                                    ? <video src={coverUrl} muted playsInline preload="metadata" />
+                                    : coverUrl && coverAsset?.kind === "image" ? <img src={coverUrl} alt="" />
+                                    : <b>{p.name}</b>}
+                            </div>
+                            <div className="evercut-ov-body">
+                                <div className="evercut-ov-tags">
+                                    <span className="evercut-badge">{p.clips.length ? "剪辑中" : "未开始"}</span>
+                                    <span className="evercut-badge">{ratioLabel(p.settings.width, p.settings.height)} {p.settings.width}×{p.settings.height}</span>
+                                    {defects > 0 && <span className="evercut-badge evercut-qc">待质检 {defects}</span>}
+                                </div>
+                                <p>时长 {dur.toFixed(1)} 秒 · 片段 {p.clips.length} · 素材 {p.assets.length}
+                                    {p.storyboard?.length ? ` · 分镜 ${p.storyboard.length} 镜` : ""}</p>
+                                <div className="evercut-ov-foot"><span>{p.updatedAt.slice(0, 10)} 更新</span></div>
+                            </div>
+                        </article>); })}
+                    <button className="evercut-ov-new" onClick={createCutProject}>
+                        <Plus size={30} /><b>新建工程</b><span>导入素材或从画布节点上轨开始</span>
+                    </button>
+                </div>
+            </div>
+            {notice && <div className="evercut-notice">{notice}</div>}
+        </div>
+    );
+
     return (
         <div className="evercut-root" tabIndex={0} onKeyDown={onKeyDown}
             onDragOver={(e) => e.preventDefault()}
@@ -926,8 +1021,13 @@ function Editor({ ctx }: PluginPageProps) {
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
+                <button onClick={() => { setView("overview");
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete("project");
+                    window.history.pushState(null, "", url); }}
+                    title="返回全部工程"><ArrowLeft size={14} />全部工程</button>
                 <div className="evercut-brand">Ever<span>Cut</span></div>
-                <div className="evercut-crumb">剪辑台 / <input className="evercut-proj-name" value={project.name}
+                <div className="evercut-crumb">剪辑工作室 / <input className="evercut-proj-name" value={project.name}
                     onChange={(e) => setProject({ ...project, name: e.target.value })} /></div>
                 <span className="evercut-badge">{ratioLabel(project.settings.width, project.settings.height)} · {project.settings.width}×{project.settings.height} · {fps}fps</span>
                 <select title="画幅预设" value={`${project.settings.width}x${project.settings.height}`}
@@ -1388,7 +1488,7 @@ function Editor({ ctx }: PluginPageProps) {
 
 export const editorPage: PluginPage = {
     id: "evercut:editor",
-    title: "剪辑台",
+    title: "剪辑工作室",
     icon: <Scissors size={16} />,
     navigation: true,
     Content: Editor,

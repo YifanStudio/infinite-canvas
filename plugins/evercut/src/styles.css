@@ -125,3 +125,35 @@
   --evercut-fg:var(--foreground,#1C1C1A);--evercut-muted:#595954;--evercut-weak:#6E6E68;
   --evercut-border:var(--border,rgba(0,0,0,.12));--evercut-gold:#96600A;
   --evercut-on-primary:#FFFFFF;--evercut-soft:rgba(0,0,0,.07);--evercut-progress:rgba(0,0,0,.14)}
+
+/* 1.4.0 剪辑工作室总览：与剧本创作同设计语言（暖灰分层、大圆角卡、字号 28/20/14/12.5，
+   灯笼金只作待质检/选中信号，动效 160ms ease-out）。 */
+.evercut-overview{flex:1;overflow-y:auto;padding:36px 40px 56px;max-width:1240px;width:100%;margin:0 auto}
+.evercut-ov-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap}
+.evercut-ov-head h1{font-size:28px;font-weight:650;margin:0}
+.evercut-ov-head p{color:var(--evercut-muted);font-size:13px;margin:8px 0 0}
+.evercut-ov-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.evercut-ov-actions input{height:38px;border-radius:11px;padding:0 14px}
+.evercut-ov-actions button{height:38px;border-radius:11px;padding:0 18px;font-size:13.5px}
+.evercut-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:18px;margin-top:28px}
+.evercut-ov-card{background:var(--evercut-panel);border:1px solid var(--evercut-border);border-radius:18px;overflow:hidden;cursor:pointer;transition:transform 160ms cubic-bezier(.22,1,.36,1),border-color 160ms}
+.evercut-ov-card:hover{transform:translateY(-2px)}
+.evercut-ov-card:active{transform:scale(.99)}
+.evercut-ov-card:focus-visible{outline:2px solid var(--evercut-gold);outline-offset:2px}
+.evercut-ov-cover{height:168px;display:flex;align-items:flex-end;padding:18px;background:#14161A}
+.evercut-ov-cover b{font-size:22px;font-weight:650;color:#F5EFE4;text-shadow:0 2px 14px rgba(0,0,0,.55)}
+.evercut-ov-cover video,.evercut-ov-cover img{width:100%;height:100%;object-fit:cover;margin:-18px}
+.evercut-cover-0{background:linear-gradient(135deg,#2C3A42,#14181A 72%)}
+.evercut-cover-1{background:linear-gradient(135deg,#4A3820,#1E1B16 72%)}
+.evercut-cover-2{background:linear-gradient(135deg,#31402E,#161B16 72%)}
+.evercut-cover-3{background:linear-gradient(135deg,#40303A,#1B1719 72%)}
+.evercut-ov-body{padding:16px 18px 18px}
+.evercut-ov-tags{display:flex;gap:8px;flex-wrap:wrap}
+.evercut-badge.evercut-qc{color:var(--evercut-gold);border-color:rgba(232,163,61,.5)}
+.evercut-ov-body p{color:var(--evercut-muted);font-size:12.5px;line-height:1.8;margin:12px 0 0}
+.evercut-ov-foot{margin-top:10px;color:var(--evercut-weak);font-size:12px}
+.evercut-ov-new{border:1.5px dashed var(--evercut-border);border-radius:18px;min-height:300px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--evercut-muted);background:transparent}
+.evercut-ov-new b{font-size:15px;color:var(--evercut-fg)}
+.evercut-ov-new span{font-size:12.5px}
+.evercut-ov-new:hover{border-color:var(--evercut-gold);color:var(--evercut-gold);background:transparent}
+@media (prefers-reduced-motion:reduce){.evercut-ov-card{transition:none}}

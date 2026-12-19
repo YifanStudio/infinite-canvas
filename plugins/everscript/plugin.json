@@ -1,5 +1,5 @@
 {
   "author": "Everboard",
   "description": "AI 短剧剧本管理：集/场/镜管理、审阅门与定版锁、资产库正本引用制、提示词版本史、制片看板、Markdown/JSON 导入导出；右侧对话栏 Muse 通讯录（Cooper 默认主对话，可添加其他 Muse 逐个连接、权限分级、送审跟随对话对象），界面跟随 Everboard 深浅主题。",
-  "name": "EverScript 剧本台"
+  "name": "EverScript 剧本创作"
 }

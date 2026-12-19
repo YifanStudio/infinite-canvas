@@ -35,9 +35,9 @@ const HOME_SECTION_EASE = [0.22, 1, 0.36, 1] as const;
 const MATERIALS_LOAD_AHEAD = 480;
 
 const FEATURE_CARDS: { title: string; badge?: string; description: string; icon: LucideIcon; to: string }[] = [
-    { title: "剧本台", badge: "EverScript", description: "剧本、分镜、提示词，审阅门与定版锁", icon: BookOpenText, to: "/extensions/everscript%3Adesk" },
+    { title: "剧本创作", badge: "EverScript", description: "剧本、分镜、提示词，审阅门与定版锁", icon: BookOpenText, to: "/extensions/everscript%3Adesk" },
     { title: "画布", description: "节点连线生成，串联灵感、自由成片", icon: LayoutGrid, to: "/canvas" },
-    { title: "剪辑台", badge: "EverCut", description: "时间线剪辑，分镜对照，发布质检", icon: Scissors, to: "/extensions/evercut%3Aeditor" },
+    { title: "剪辑工作室", badge: "EverCut", description: "时间线剪辑，分镜对照，发布质检", icon: Scissors, to: "/extensions/evercut%3Aeditor" },
     { title: "资产库", description: "人物、场景、道具正本，引用不复制", icon: FolderOpen, to: "/assets" },
 ];
 
@@ -48,8 +48,8 @@ const QUICK_CHIPS: { label: string; type?: CreateMode; template?: string; to?: s
     { label: "场景图", type: "image", template: "场景图：【地点】，【时间/光线】，【氛围】，无人，写实电影感，9:16。" },
     { label: "首尾帧视频", type: "video", template: "首尾帧视频：首帧【描述】，尾帧【描述】，镜头【推/拉/摇】，时长【】秒，动作连贯自然。" },
     { label: "拆段复刻", type: "video", template: "拆段复刻：把参考视频拆成小段逐段复刻，逐段写清画面、镜头运动与台词，生成可直接用的分段提示词。" },
-    { label: "剧本台", to: "/extensions/everscript%3Adesk" },
-    { label: "剪辑台", to: "/extensions/evercut%3Aeditor" },
+    { label: "剧本创作", to: "/extensions/everscript%3Adesk" },
+    { label: "剪辑工作室", to: "/extensions/evercut%3Aeditor" },
 ];
 
 export default function HomePage() {
