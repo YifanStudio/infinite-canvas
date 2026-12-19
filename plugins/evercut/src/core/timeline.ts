@@ -2,17 +2,22 @@
 // 时间线纯运算：分割/裁切/移动/波纹删除（不改原工程，返回新 clips 数组）
 import type { Clip, Project } from './model';
 import { uid } from './model';
+import { transformAt } from './effects';
 const clone = (cs: Clip[]): Clip[] => cs.map((c) => ({ ...c }));
 export function splitClip(p: Project, clipId: string, atFrame: number): Clip[] {
   const out: Clip[] = [];
   for (const c of p.clips) {
     if (c.id !== clipId || atFrame <= c.startFrame || atFrame >= c.startFrame + c.durationFrames) { out.push({ ...c }); continue; }
     const leftDur = atFrame - c.startFrame;
-    out.push({ ...c, durationFrames: leftDur, fadeOutFrames: 0, transitionIn: c.transitionIn ?? null });
+    const kfs = c.keyframes ?? [];
+    const boundary = kfs.length ? { ...transformAt(c, leftDur), frame: 0, easing: 'linear' as const } : null;
+    out.push({ ...c, durationFrames: leftDur, fadeOutFrames: 0, transitionIn: c.transitionIn ?? null,
+      keyframes: kfs.filter((k) => k.frame <= leftDur) });
     out.push({
       ...c, id: uid('clip'), startFrame: atFrame, durationFrames: c.durationFrames - leftDur,
       sourceInFrame: c.freeze ? c.sourceInFrame : c.sourceInFrame + Math.round(leftDur * c.speed),
       fadeInFrames: 0, transitionIn: null,
+      keyframes: boundary ? [boundary, ...kfs.filter((k) => k.frame > leftDur).map((k) => ({ ...k, frame: k.frame - leftDur }))] : undefined,
     });
   }
   return out;

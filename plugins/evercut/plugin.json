@@ -1,1 +1,5 @@
-{"author":"Everboard","description":"把画布视频节点或本地素材排上五轨时间线剪辑：裁切、分割、字幕、安全区预览，工程随画布项目保存，可导出 .evercut 工程文件到独立版渲染 MP4。","name":"EverCut 剪辑台"}
+{
+  "author": "Everboard",
+  "description": "把画布视频节点或本地素材排上五轨时间线剪辑：裁切、分割、字幕、安全区预览、关键帧变换（缩放/位置/不透明度）、画中画拖拽、调色滤镜与 LUT 导入，工程随画布项目保存，可导出 .evercut 工程文件到独立版渲染 MP4。",
+  "name": "EverCut 剪辑台"
+}

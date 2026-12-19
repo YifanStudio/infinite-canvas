@@ -84,3 +84,14 @@
 .evercut-modal p { margin: 0; font-size: 13px; color: var(--evercut-muted); line-height: 1.7; }
 .evercut-modal label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--evercut-muted); }
 .evercut-hidden-input { display: none; }
+.evercut-main-layer { position: absolute; inset: 0; }
+.evercut-main-layer video, .evercut-main-layer img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.evercut-lut-canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.evercut-pip { position: absolute; cursor: move; touch-action: none; user-select: none; z-index: 2; }
+.evercut-pip video, .evercut-pip img { width: 100%; display: block; pointer-events: none; }
+.evercut-pip-selected { outline: 2px solid var(--evercut-gold); outline-offset: 1px; }
+.evercut-pip-resize { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 50%; background: var(--evercut-gold); cursor: nwse-resize; touch-action: none; }
+.evercut-kf-diamond { position: absolute; bottom: 3px; width: 8px; height: 8px; margin-left: -4px; background: var(--evercut-gold); transform: rotate(45deg); cursor: pointer; z-index: 3; }
+.evercut-kf-list, .evercut-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.evercut-kf-list button, .evercut-preset-row button { padding: 3px 8px; font-size: 12px; }
+.evercut-row input[type="range"] { flex: 1; min-width: 0; }

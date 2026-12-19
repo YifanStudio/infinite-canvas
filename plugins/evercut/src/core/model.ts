@@ -18,8 +18,26 @@ export interface Clip {
   reverse?: boolean; freeze?: boolean;
   transitionIn?: { type: 'fade' | 'dissolve' | 'black'; durationFrames: number } | null;
   text?: string;            // 字幕轨
-  transform?: { x: number; y: number; scale: number; opacity: number }; // 叠加轨
+  transform?: Transform;    // 基础变换（主轨 x/y 为中心偏移比例，叠加轨 x/y 为左上角比例、scale 为宽度比例）
+  keyframes?: Keyframe[];   // 变换关键帧（frame 为片段内帧偏移）
+  color?: ColorGrade;       // 调色（主/叠加轨）
 }
+export interface Transform { x: number; y: number; scale: number; opacity: number }
+export interface Keyframe extends Transform {
+  frame: number;            // 片段内帧偏移（0 起）
+  easing: 'linear' | 'ease'; // 到下一关键帧的缓动
+}
+/** 调色参数（归一化，预览 CSS 与导出 FFmpeg 共用同一数值） */
+export interface ColorGrade {
+  brightness: number;  // -1..1，0 中性（eq brightness / CSS brightness(1+b)）
+  contrast: number;    // 0..2，1 中性
+  saturation: number;  // 0..3，1 中性
+  temperature: number; // -1 冷 .. 1 暖，0 中性（导出 colortemperature 6500-2000*t K）
+  sharpen: number;     // 0..1（导出 unsharp；CSS 无对应，预览近似忽略）
+  preset?: string;
+  lut?: { name: string; cube: string } | null; // .cube 文本随工程走，导出时落临时文件
+}
+export const NEUTRAL_COLOR: ColorGrade = { brightness: 0, contrast: 1, saturation: 1, temperature: 0, sharpen: 0, preset: '原片', lut: null };
 export interface Track { id: string; kind: TrackKind; name: string; muted?: boolean; hidden?: boolean }
 export interface SubtitleStyle { fontSize: number; color: string; outline: number; bottomMargin: number }
 export interface Project {
@@ -63,6 +81,10 @@ export function validateProject(p: Project): string[] {
     if (c.durationFrames <= 0) errs.push(`片段 ${c.id} 时长必须 > 0`);
     if (c.startFrame < 0 || c.sourceInFrame < 0) errs.push(`片段 ${c.id} 帧位置不能为负`);
     if (!(c.speed > 0)) errs.push(`片段 ${c.id} 变速必须 > 0`);
+    for (const k of c.keyframes ?? []) {
+      if (k.frame < 0 || k.frame > c.durationFrames) errs.push(`片段 ${c.id} 关键帧帧位越界`);
+      if (!(k.scale > 0) || k.opacity < 0 || k.opacity > 1) errs.push(`片段 ${c.id} 关键帧数值非法`);
+    }
   }
   for (const t of p.tracks) {
     const cs = p.clips.filter((c) => c.trackId === t.id).sort((a, b) => a.startFrame - b.startFrame);

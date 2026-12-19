@@ -4,10 +4,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     Captions, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
-    Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff,
+    Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff, Diamond, Palette, X,
 } from "lucide-react";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
-import type { Asset, Clip, Project, ProbedInfo } from "../core/model";
+import type { Asset, Clip, ColorGrade, Project, ProbedInfo, Transform } from "../core/model";
+import { NEUTRAL_COLOR } from "../core/model";
+import { COLOR_PRESETS, colorOf, cssFilter, defaultTransform, transformAt } from "../core/effects";
 import { createProject, importManifest, projectDurationFrames, uid, validateProject } from "../core/model";
 import { appendClip, deleteClip, moveClip, splitClip, trimClip } from "../core/timeline";
 import { PENDING_NODES_KEY, PROJECT_AUTOSAVE_KEY, TIMELINE_DOMAIN, pendingFromNode, type PendingNode } from "../lib/pending-nodes";
@@ -85,6 +87,44 @@ function downloadJson(project: Project) {
     setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** 解析 .cube 3D LUT（预览 canvas 用；导出走 FFmpeg lut3d 同一文本）。 */
+function parseCube(text: string): { size: number; data: Float32Array } | null {
+    let size = 0; const vals: number[] = [];
+    for (const line of text.split(/\r?\n/)) {
+        const t = line.trim();
+        if (!t || t.startsWith("#") || t.startsWith("TITLE") || t.startsWith("DOMAIN")) continue;
+        if (t.startsWith("LUT_3D_SIZE")) { size = Number(t.split(/\s+/)[1]); continue; }
+        const parts = t.split(/\s+/).map(Number);
+        if (parts.length === 3 && parts.every(Number.isFinite)) vals.push(...parts);
+    }
+    if (!size || vals.length < size * size * size * 3) return null;
+    return { size, data: new Float32Array(vals) };
+}
+function applyLutToCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement, lut: { size: number; data: Float32Array }) {
+    const w = Math.min(360, video.videoWidth || 360);
+    const h = Math.round(w * (video.videoHeight || 640) / (video.videoWidth || 360));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const c2 = canvas.getContext("2d", { willReadFrequently: true });
+    if (!c2 || !video.videoWidth) return;
+    c2.drawImage(video, 0, 0, w, h);
+    const img = c2.getImageData(0, 0, w, h); const d = img.data; const { size, data } = lut; const m = size - 1;
+    for (let i = 0; i < d.length; i += 4) {
+        const r = d[i] / 255 * m, g = d[i + 1] / 255 * m, b = d[i + 2] / 255 * m;
+        const r0 = Math.floor(r), g0 = Math.floor(g), b0 = Math.floor(b);
+        const r1 = Math.min(m, r0 + 1), g1 = Math.min(m, g0 + 1), b1 = Math.min(m, b0 + 1);
+        const fr = r - r0, fg = g - g0, fb = b - b0;
+        for (let ch = 0; ch < 3; ch++) {
+            const at = (rr: number, gg: number, bb: number) => data[((bb * size + gg) * size + rr) * 3 + ch];
+            const v = at(r0,g0,b0)*(1-fr)*(1-fg)*(1-fb) + at(r1,g0,b0)*fr*(1-fg)*(1-fb)
+                + at(r0,g1,b0)*(1-fr)*fg*(1-fb) + at(r1,g1,b0)*fr*fg*(1-fb)
+                + at(r0,g0,b1)*(1-fr)*(1-fg)*fb + at(r1,g0,b1)*fr*(1-fg)*fb
+                + at(r0,g1,b1)*(1-fr)*fg*fb + at(r1,g1,b1)*fr*fg*fb;
+            d[i + ch] = Math.max(0, Math.min(255, Math.round(v * 255)));
+        }
+    }
+    c2.putImageData(img, 0, 0);
+}
+
 function Editor({ ctx }: PluginPageProps) {
     const [project, setProject] = useState<Project>(() => createProject("未命名工程"));
     const [loaded, setLoaded] = useState(false);
@@ -111,6 +151,9 @@ function Editor({ ctx }: PluginPageProps) {
     const importInputRef = useRef<HTMLInputElement>(null);
     const relinkInputRef = useRef<HTMLInputElement>(null);
     const projectInputRef = useRef<HTMLInputElement>(null);
+    const lutInputRef = useRef<HTMLInputElement>(null);
+    const previewRef = useRef<HTMLDivElement>(null);
+    const lutCanvasRef = useRef<HTMLCanvasElement>(null);
     const relinkTargetRef = useRef<string | null>(null);
     const dragRef = useRef<{ clipId: string; mode: "move" | "in" | "out"; startX: number; orig: Project } | null>(null);
     const fps = project.settings.fps;
@@ -308,6 +351,70 @@ function Editor({ ctx }: PluginPageProps) {
         return () => cancelAnimationFrame(raf);
     }, [playing, fps, total]);
 
+    const overlayClips = useMemo(() => project.clips
+        .filter((c) => c.trackId === "track_overlay" && playhead >= c.startFrame && playhead < c.startFrame + c.durationFrames)
+        .sort((a, b) => a.startFrame - b.startFrame), [project.clips, playhead]);
+    // 叠加轨预览同步（此前预览只播主轨；本批画中画需可见可拖）
+    useEffect(() => {
+        const root = previewRef.current; if (!root) return;
+        root.querySelectorAll<HTMLVideoElement>("video[data-overlay-clip]").forEach((v) => {
+            const clip = overlayClips.find((c) => c.id === v.dataset.overlayClip);
+            if (!clip) return;
+            const target = (clip.sourceInFrame + (playhead - clip.startFrame) * clip.speed) / fps;
+            if (Math.abs(v.currentTime - target) > 0.3) v.currentTime = target;
+            v.playbackRate = clip.speed;
+            if (playing && v.paused) v.play().catch(() => {});
+            if (!playing && !v.paused) v.pause();
+        });
+    }, [overlayClips, playhead, playing, fps]);
+    // LUT 预览：canvas 三线性采样（导出 lut3d 四面体插值，观感对齐）
+    const mainLut = useMemo(() => (mainClip?.color?.lut ? parseCube(mainClip.color.lut.cube) : null), [mainClip?.color?.lut]);
+    useEffect(() => {
+        if (!mainLut) return;
+        let raf = 0;
+        const draw = () => {
+            const v = videoRef.current, cv = lutCanvasRef.current;
+            if (v && cv && v.readyState >= 2) applyLutToCanvas(v, cv, mainLut);
+            raf = requestAnimationFrame(draw);
+        };
+        raf = requestAnimationFrame(draw);
+        return () => cancelAnimationFrame(raf);
+    }, [mainLut, mainUrl]);
+
+    /** 画中画拖拽：预览区内拖动定位 / 右下角拖缩放，与关键帧共用变换模型。 */
+    const onPipPointer = (e: React.PointerEvent, clip: Clip, mode: "move" | "resize") => {
+        e.stopPropagation(); e.preventDefault(); setSelected(clip.id);
+        const rect = previewRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        const orig = transformAt(clip, Math.max(0, Math.min(clip.durationFrames, Math.round(playhead - clip.startFrame))), "overlay");
+        const startX = e.clientX, startY = e.clientY;
+        const origProject = projectRef.current;
+        const move = (ev: PointerEvent) => {
+            const dx = (ev.clientX - startX) / rect.width, dy = (ev.clientY - startY) / rect.height;
+            const patch: Partial<Transform> = mode === "move"
+                ? { x: Math.max(-0.5, Math.min(1, orig.x + dx)), y: Math.max(-0.5, Math.min(1, orig.y + dy)) }
+                : { scale: Math.max(0.05, Math.min(1.5, orig.scale + dx)) };
+            // 拖动中直接改工程（不进撤销栈），松手时把原工程压栈
+            const local = Math.max(0, Math.min(clip.durationFrames, Math.round(playhead - clip.startFrame)));
+            const clips = projectRef.current.clips.map((c) => {
+                if (c.id !== clip.id) return c;
+                if (c.keyframes?.length) {
+                    const cur = transformAt(c, local, "overlay");
+                    return { ...c, keyframes: [...c.keyframes.filter((k) => k.frame !== local),
+                        { ...cur, ...patch, frame: local, easing: c.keyframes.find((k) => k.frame === local)?.easing ?? "linear" as const }]
+                        .sort((a, b) => a.frame - b.frame) };
+                }
+                return { ...c, transform: { ...(c.transform ?? defaultTransform("overlay")), ...patch } };
+            });
+            setProject({ ...projectRef.current, clips });
+        };
+        const up = () => {
+            window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+            undoStack.current.push(origProject);
+        };
+        window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    };
+
     // ---- 本地素材导入：File + objectURL + 浏览器探测，走核心 importManifest 通道 ----
     const importFiles = async (files: File[]) => {
         const usable = files.map((file) => ({ file, kind: kindOf(file) })).filter((x): x is { file: File; kind: Asset["kind"] } => x.kind !== null);
@@ -394,6 +501,53 @@ function Editor({ ctx }: PluginPageProps) {
     const doSplit = () => { if (selected) patchClips(splitClip(projectRef.current, selected, Math.round(playhead))); };
     const doDelete = (ripple: boolean) => { if (selected) { patchClips(deleteClip(projectRef.current, selected, ripple)); setSelected(null); } };
 
+    // ---- 关键帧 + 调色（第二批） ----
+    const selKind = selClip ? project.tracks.find((t) => t.id === selClip.trackId)?.kind ?? "main" : "main";
+    const selLocalFrame = selClip ? Math.max(0, Math.min(selClip.durationFrames, Math.round(playhead - selClip.startFrame))) : 0;
+    const selTransform: Transform = selClip ? transformAt(selClip, selLocalFrame, selKind) : defaultTransform("main");
+    const selKfAtPlayhead = selClip?.keyframes?.find((k) => k.frame === selLocalFrame) ?? null;
+    const selColor: ColorGrade = selClip ? colorOf(selClip) : { ...NEUTRAL_COLOR };
+    /** 改变换：有关键帧时写播放头处关键帧（没有则新建），无关键帧写基础变换。 */
+    const setTransformProp = (clip: Clip, kind: string, patch: Partial<Transform>) => {
+        const local = Math.max(0, Math.min(clip.durationFrames, Math.round(playhead - clip.startFrame)));
+        if (clip.keyframes?.length) {
+            const cur = transformAt(clip, local, kind);
+            const kfs = clip.keyframes.filter((k) => k.frame !== local);
+            const easing = clip.keyframes.find((k) => k.frame === local)?.easing ?? "linear";
+            patchClip(clip.id, { keyframes: [...kfs, { ...cur, ...patch, frame: local, easing }].sort((a, b) => a.frame - b.frame) });
+        } else {
+            patchClip(clip.id, { transform: { ...(clip.transform ?? defaultTransform(kind)), ...patch } });
+        }
+    };
+    const addKeyframe = () => {
+        if (!selClip) return;
+        const kfs = (selClip.keyframes ?? []).filter((k) => k.frame !== selLocalFrame);
+        patchClip(selClip.id, { keyframes: [...kfs, { ...selTransform, frame: selLocalFrame, easing: selKfAtPlayhead?.easing ?? "linear" }].sort((a, b) => a.frame - b.frame) });
+        setNotice(`已在 ${fmtTime(selClip.startFrame + selLocalFrame, fps)} 打关键帧`);
+    };
+    const deleteKeyframe = () => {
+        if (!selClip) return;
+        patchClip(selClip.id, { keyframes: (selClip.keyframes ?? []).filter((k) => k.frame !== selLocalFrame) });
+    };
+    const setColor = (patch: Partial<ColorGrade>) => {
+        if (!selClip) return;
+        patchClip(selClip.id, { color: { ...selColor, ...patch, preset: patch.preset ?? "自定义" } });
+    };
+    const importLut = async (file: File) => {
+        if (!selClip) return;
+        const text = await file.text();
+        if (!parseCube(text)) { setNotice("LUT 导入失败：不是有效的 .cube 3D LUT"); return; }
+        patchClip(selClip.id, { color: { ...selColor, lut: { name: file.name, cube: text } } });
+        setNotice(`已导入 LUT「${file.name}」（随工程保存，导出走 FFmpeg lut3d）`);
+    };
+    const addToOverlay = (asset: Asset) => {
+        const clip = appendClip(projectRef.current, asset.id, "track_overlay", Math.min(asset.durationFrames, 5 * fps));
+        clip.transform = defaultTransform("overlay");
+        patchClips([...projectRef.current.clips, clip]);
+        setSelected(clip.id);
+        setNotice("已加入叠加轨（画中画）：在预览区拖动定位、拖右下角缩放");
+    };
+
     // 键盘只挂在编辑器根节点：焦点/事件在根内才生效，不劫持宿主快捷键。
     const onKeyDown = (e: React.KeyboardEvent) => {
         const target = e.target as HTMLElement;
@@ -452,6 +606,8 @@ function Editor({ ctx }: PluginPageProps) {
                 onChange={(e) => { void importFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
             <input ref={relinkInputRef} className="evercut-hidden-input" type="file" multiple accept={MEDIA_ACCEPT}
                 onChange={(e) => { void relinkFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+            <input ref={lutInputRef} className="evercut-hidden-input" type="file" accept=".cube"
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) void importLut(f); e.target.value = ""; }} />
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
@@ -512,7 +668,8 @@ function Editor({ ctx }: PluginPageProps) {
                                     {(a.durationFrames / fps).toFixed(1)}s{a.source ? " · 画布节点" : ""}{urls[a.id] ? "" : " · 需重新关联"}
                                 </div>
                                 {urls[a.id]
-                                    ? <button className="evercut-mini" onClick={() => addToTimeline(a)}><Plus size={13} /> 上轨</button>
+                                    ? <span className="evercut-row"><button className="evercut-mini" onClick={() => addToTimeline(a)}><Plus size={13} /> 上轨</button>
+                                        {a.kind !== "audio" && <button className="evercut-mini" onClick={() => addToOverlay(a)}>叠加</button>}</span>
                                     : <button className="evercut-mini" onClick={() => { relinkTargetRef.current = a.id; relinkInputRef.current?.click(); }}><Link2 size={13} /> 重新关联</button>}
                             </div>
                         ))}
@@ -521,16 +678,42 @@ function Editor({ ctx }: PluginPageProps) {
                 </aside>
 
                 <section className="evercut-preview-wrap">
-                    <div className="evercut-preview" style={{
+                    <div ref={previewRef} className="evercut-preview" style={{
                         aspectRatio: `${project.settings.width}/${project.settings.height}`,
                         // 以 640px 高为基准按画幅算宽并封顶容器宽：竖版窄高、横屏宽扁，预览随画幅自适应。
                         width: `min(100%, ${Math.round(640 * project.settings.width / project.settings.height)}px)`,
                     }}>
-                        {mainAsset && mainUrl && mainAsset.kind === "image"
-                            ? <img className="evercut-preview-img" src={mainUrl} alt="" />
-                            : mainAsset && mainUrl
-                                ? <video ref={videoRef} playsInline />
-                                : <div className="evercut-preview-empty">{mainAsset ? "当前片段素材需重新关联" : "把素材加到主视频轨，这里预览"}</div>}
+                        {mainAsset && mainUrl && mainClip ? (() => {
+                            const t = transformAt(mainClip, Math.max(0, Math.min(mainClip.durationFrames, Math.round(playhead - mainClip.startFrame))), "main");
+                            const layerStyle: React.CSSProperties = {
+                                transform: `translate(${t.x * 100}%, ${t.y * 100}%) scale(${t.scale})`,
+                                opacity: t.opacity, filter: cssFilter(colorOf(mainClip)),
+                            };
+                            return (
+                                <div className="evercut-main-layer" style={layerStyle}>
+                                    {mainAsset.kind === "image"
+                                        ? <img className="evercut-preview-img" src={mainUrl} alt="" />
+                                        : <video ref={videoRef} playsInline />}
+                                    {mainLut && mainAsset.kind !== "image" && <canvas ref={lutCanvasRef} className="evercut-lut-canvas" />}
+                                </div>
+                            );
+                        })() : <div className="evercut-preview-empty">{mainAsset ? "当前片段素材需重新关联" : "把素材加到主视频轨，这里预览"}</div>}
+                        {overlayClips.map((clip) => {
+                            const asset = clip.assetId ? project.assets.find((a) => a.id === clip.assetId) : null;
+                            const url = asset ? urls[asset.id] : undefined;
+                            if (!asset || !url) return null;
+                            const t = transformAt(clip, Math.max(0, Math.min(clip.durationFrames, Math.round(playhead - clip.startFrame))), "overlay");
+                            return (
+                                <div key={clip.id} className={`evercut-pip${selected === clip.id ? " evercut-pip-selected" : ""}`}
+                                    style={{ left: `${t.x * 100}%`, top: `${t.y * 100}%`, width: `${t.scale * 100}%`, opacity: t.opacity, filter: cssFilter(colorOf(clip)) }}
+                                    onPointerDown={(e) => onPipPointer(e, clip, "move")}>
+                                    {asset.kind === "image"
+                                        ? <img src={url} alt="" draggable={false} />
+                                        : <video data-overlay-clip={clip.id} src={url} muted playsInline preload="auto" />}
+                                    <div className="evercut-pip-resize" onPointerDown={(e) => onPipPointer(e, clip, "resize")} />
+                                </div>
+                            );
+                        })}
                         {/* 抖音安全区是竖版口径：横屏/方图隐藏，不套竖版框。 */}
                         {safeArea && project.settings.height > project.settings.width &&
                             <div className="evercut-safe-area"><span>抖音安全区</span></div>}
@@ -576,6 +759,70 @@ function Editor({ ctx }: PluginPageProps) {
                             <label className="evercut-row-check"><input type="checkbox" checked={!!selClip.reverse} onChange={(e) => patchClip(selClip.id, { reverse: e.target.checked })} /> 倒放</label>
                             <label className="evercut-row-check"><input type="checkbox" checked={!!selClip.freeze} onChange={(e) => patchClip(selClip.id, { freeze: e.target.checked })} /> 冻结帧</label>
                             {selAsset?.source && <label>来源<span>画布节点 · {selAsset.source.nodeId}</span></label>}
+                            {(selKind === "main" || selKind === "overlay") && selAsset && (
+                                <>
+                                    <div className="evercut-panel-head" style={{ marginTop: 8 }}><span><Diamond size={14} /> 变换与关键帧</span></div>
+                                    <label>缩放 {selTransform.scale.toFixed(2)}×
+                                        <input type="range" min={selKind === "overlay" ? 0.05 : 0.3} max={selKind === "overlay" ? 1.5 : 3} step={0.01} value={selTransform.scale}
+                                            onChange={(e) => setTransformProp(selClip, selKind, { scale: Number(e.target.value) })} /></label>
+                                    <label>位置 X {selTransform.x.toFixed(2)} / Y {selTransform.y.toFixed(2)}
+                                        <span className="evercut-row">
+                                            <input type="range" min={-0.5} max={1} step={0.01} value={selTransform.x}
+                                                onChange={(e) => setTransformProp(selClip, selKind, { x: Number(e.target.value) })} />
+                                            <input type="range" min={-0.5} max={1} step={0.01} value={selTransform.y}
+                                                onChange={(e) => setTransformProp(selClip, selKind, { y: Number(e.target.value) })} />
+                                        </span></label>
+                                    <label>不透明度 {Math.round(selTransform.opacity * 100)}%
+                                        <input type="range" min={0} max={1} step={0.01} value={selTransform.opacity}
+                                            onChange={(e) => setTransformProp(selClip, selKind, { opacity: Number(e.target.value) })} /></label>
+                                    <span className="evercut-row">
+                                        <button className={selKfAtPlayhead ? "evercut-on" : ""} onClick={addKeyframe}><Diamond size={13} /> 在播放头打点</button>
+                                        {selKfAtPlayhead && <button onClick={deleteKeyframe}><X size={13} /> 删此点</button>}
+                                        {selKfAtPlayhead && (
+                                            <select title="到下一关键帧的缓动" value={selKfAtPlayhead.easing}
+                                                onChange={(e) => patchClip(selClip.id, { keyframes: (selClip.keyframes ?? []).map((k) => k.frame === selLocalFrame ? { ...k, easing: e.target.value as never } : k) })}>
+                                                <option value="linear">线性</option><option value="ease">平滑</option>
+                                            </select>
+                                        )}
+                                    </span>
+                                    {!!selClip.keyframes?.length && (
+                                        <span className="evercut-kf-list">
+                                            {[...selClip.keyframes].sort((a, b) => a.frame - b.frame).map((k) => (
+                                                <button key={k.frame} className={k.frame === selLocalFrame ? "evercut-on" : ""}
+                                                    onClick={() => setPlayhead(selClip.startFrame + k.frame)}>
+                                                    <Diamond size={11} /> {fmtTime(selClip.startFrame + k.frame, fps)}
+                                                </button>
+                                            ))}
+                                        </span>
+                                    )}
+                                    <div className="evercut-panel-head" style={{ marginTop: 8 }}><span><Palette size={14} /> 调色滤镜</span></div>
+                                    <span className="evercut-preset-row">
+                                        {Object.keys(COLOR_PRESETS).map((name) => (
+                                            <button key={name} className={selColor.preset === name ? "evercut-on" : ""}
+                                                onClick={() => setColor({ ...COLOR_PRESETS[name], lut: selColor.lut })}>{name}</button>
+                                        ))}
+                                    </span>
+                                    <label>亮度 {Math.round(selColor.brightness * 100)}
+                                        <input type="range" min={-0.5} max={0.5} step={0.01} value={selColor.brightness}
+                                            onChange={(e) => setColor({ brightness: Number(e.target.value) })} /></label>
+                                    <label>对比度 {Math.round(selColor.contrast * 100)}
+                                        <input type="range" min={0.5} max={1.6} step={0.01} value={selColor.contrast}
+                                            onChange={(e) => setColor({ contrast: Number(e.target.value) })} /></label>
+                                    <label>饱和度 {Math.round(selColor.saturation * 100)}
+                                        <input type="range" min={0} max={2} step={0.01} value={selColor.saturation}
+                                            onChange={(e) => setColor({ saturation: Number(e.target.value) })} /></label>
+                                    <label>色温 {selColor.temperature > 0 ? `暖 ${Math.round(selColor.temperature * 100)}` : selColor.temperature < 0 ? `冷 ${Math.round(-selColor.temperature * 100)}` : "中性"}
+                                        <input type="range" min={-1} max={1} step={0.01} value={selColor.temperature}
+                                            onChange={(e) => setColor({ temperature: Number(e.target.value) })} /></label>
+                                    <label>锐化 {Math.round(selColor.sharpen * 100)}
+                                        <input type="range" min={0} max={1} step={0.01} value={selColor.sharpen}
+                                            onChange={(e) => setColor({ sharpen: Number(e.target.value) })} /></label>
+                                    <span className="evercut-row">
+                                        <button onClick={() => lutInputRef.current?.click()}><Upload size={13} /> 导入 LUT (.cube)</button>
+                                        {selColor.lut && <button onClick={() => setColor({ lut: null })}><X size={13} /> {selColor.lut.name}</button>}
+                                    </span>
+                                </>
+                            )}
                             <button onClick={() => { const c = { ...selClip, id: uid("clip"), startFrame: selClip.startFrame + selClip.durationFrames }; patchClips([...project.clips, c]); }}>复制片段</button>
                         </div>
                     )}
@@ -626,6 +873,11 @@ function Editor({ ctx }: PluginPageProps) {
                                                 <div className="evercut-clip-edge evercut-left" onPointerDown={(e) => onClipPointer(e, clip, "in")} />
                                                 <span className="evercut-clip-label">{clip.text || asset?.name || "片段"}</span>
                                                 <span className="evercut-clip-dur">{(clip.durationFrames / fps).toFixed(1)}s</span>
+                                                {(clip.keyframes ?? []).map((k) => (
+                                                    <span key={k.frame} className="evercut-kf-diamond" title={`关键帧 ${fmtTime(clip.startFrame + k.frame, fps)}`}
+                                                        style={{ left: k.frame * pxPerFrame }}
+                                                        onPointerDown={(e) => { e.stopPropagation(); setSelected(clip.id); setPlayhead(clip.startFrame + k.frame); }} />
+                                                ))}
                                                 <div className="evercut-clip-edge evercut-right" onPointerDown={(e) => onClipPointer(e, clip, "out")} />
                                             </div>
                                         );
