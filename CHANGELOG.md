@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] EverScript 剧本台插件 1.0.0：集/场/镜管理与生产主线、审阅门与定版锁（未定版资产引用红字警告、AI 产物只进待审对照）、资产库正本引用制、提示词四页签版本史、制片看板、Markdown/JSON 导入导出；右侧对话栏直连本机队列服务（bridge/queue_server.mjs，含 CORS）与 Cooper 实时对话并自动带当前镜上下文。
 + [新增] EverCut 剪辑台插件 1.2.0：本地版一键导出 MP4（本地服务受限 FFmpeg 通道，NVENC 优先回退 x264、响度标准化、BGM 压低、进度与下载）、预览混播（配音/BGM/叠加原声同步、淡入淡出、配音在场 BGM 自动压低）、大素材 720p 代理预览（导出用原片）。
 + [调整] 本仓库基于 basketikun/infinite-canvas v1.0.0（commit 1bdfe924）fork，品牌为 Everboard。
 + [新增] 顶部导航改为 6 项：首页、我的画布、提示词库、我的资产、发布账号、配置。
