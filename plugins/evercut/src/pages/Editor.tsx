@@ -12,6 +12,7 @@ import { NEUTRAL_COLOR } from "../core/model";
 import { COLOR_PRESETS, colorOf, cssFilter, defaultTransform, transformAt } from "../core/effects";
 import { createProject, importManifest, projectDurationFrames, uid, validateProject } from "../core/model";
 import { appendClip, deleteClip, moveClip, splitClip, trimClip } from "../core/timeline";
+import { buildExportCommand } from "../core/export";
 import { PENDING_NODES_KEY, PROJECT_AUTOSAVE_KEY, TIMELINE_DOMAIN, pendingFromNode, type PendingNode } from "../lib/pending-nodes";
 
 const fmtTime = (frames: number, fps: number) => {
@@ -135,6 +136,12 @@ function Editor({ ctx }: PluginPageProps) {
     const [safeArea, setSafeArea] = useState(true);
     const [exportOpen, setExportOpen] = useState(false);
     const [notice, setNotice] = useState("");
+    const [proxyStatus, setProxyStatus] = useState<Record<string, string>>({});
+    const [exportState, setExportState] = useState<{ phase: string; progress: number; error?: string; jobId?: string; encoder?: string }>({ phase: "idle", progress: 0 });
+    const [exportQuality, setExportQuality] = useState<"douyin" | "master" | "draft">("douyin");
+    const [exportLoudness, setExportLoudness] = useState(true);
+    const [exportDuck, setExportDuck] = useState(true);
+    const [renderHealth, setRenderHealth] = useState<{ ffmpeg: boolean; nvenc: boolean } | null>(null);
     useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(t); }, [notice]);
     const [canvasNodes, setCanvasNodes] = useState<PendingNode[]>([]);
     const [canvasHint, setCanvasHint] = useState("");
@@ -142,6 +149,8 @@ function Editor({ ctx }: PluginPageProps) {
 // （插件私有 Blob 存储，键 media:<assetId>），页面卸载/刷新后自动恢复；画布素材按 source 恢复。
     const [urls, setUrls] = useState<Record<string, string>>({});
     const urlsRef = useRef<Record<string, string>>({});
+    // 原片 objectURL（导出用）；urls 是预览 URL，大素材预览走代理、导出走原片。
+    const origUrlsRef = useRef<Record<string, string>>({});
     const projectRef = useRef(project);
     projectRef.current = project;
     const projectDataOkRef = useRef<boolean | null>(null);
@@ -162,8 +171,16 @@ function Editor({ ctx }: PluginPageProps) {
     const selAsset = selClip?.assetId ? project.assets.find((a) => a.id === selClip.assetId) : null;
 
     const setAssetUrl = useCallback((assetId: string, url: string) => {
+        // 原片 URL 不撤销：预览切代理后导出仍要 fetch 原片。
+        if (!origUrlsRef.current[assetId]) origUrlsRef.current[assetId] = url;
         const old = urlsRef.current[assetId];
-        if (old && old !== url) URL.revokeObjectURL(old);
+        if (old && old !== url && old !== origUrlsRef.current[assetId]) URL.revokeObjectURL(old);
+        urlsRef.current = { ...urlsRef.current, [assetId]: url };
+        setUrls(urlsRef.current);
+    }, []);
+    const setPreviewUrl = useCallback((assetId: string, url: string) => {
+        const old = urlsRef.current[assetId];
+        if (old && old !== url && old !== origUrlsRef.current[assetId]) URL.revokeObjectURL(old);
         urlsRef.current = { ...urlsRef.current, [assetId]: url };
         setUrls(urlsRef.current);
     }, []);
@@ -243,19 +260,53 @@ function Editor({ ctx }: PluginPageProps) {
         return { project: next, added, failed };
     }, [ctx, setAssetUrl]);
 
+    /** 大素材代理：本地服务 FFmpeg 生成 720p 低清代理，预览用代理、导出用原片。
+     *  纯 Web 模式无本地服务时生成失败，明确标注并回退原片预览，不假装。 */
+    const generateProxy = useCallback(async (asset: Asset, blob: Blob) => {
+        if (asset.kind !== "video") return;
+        if ((asset.width ?? 0) <= 960 && (asset.height ?? 0) <= 960 && blob.size <= 20 * 1024 * 1024) return;
+        setProxyStatus((m) => ({ ...m, [asset.id]: "代理生成中…" }));
+        try {
+            const res = await fetch(`/api/evercut/proxy?name=${encodeURIComponent(asset.name)}`, { method: "POST", body: blob });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+            const proxy = await res.blob();
+            await ctx.files.write(`proxy:${asset.id}`, proxy).catch(() => {});
+            setPreviewUrl(asset.id, URL.createObjectURL(proxy));
+            setProxyStatus((m) => ({ ...m, [asset.id]: "代理预览 · 导出用原片" }));
+        } catch {
+            setProxyStatus((m) => ({ ...m, [asset.id]: "代理不可用 · 原片预览" }));
+        }
+    }, [ctx, setPreviewUrl]);
+    /** 恢复时优先挂已有代理预览；没有代理的大素材后台补生成。 */
+    const attachProxy = useCallback(async (asset: Asset) => {
+        if (asset.kind !== "video") return;
+        const proxy = await ctx.files.read(`proxy:${asset.id}`).catch(() => null);
+        if (proxy) {
+            setPreviewUrl(asset.id, URL.createObjectURL(proxy));
+            setProxyStatus((m) => ({ ...m, [asset.id]: "代理预览 · 导出用原片" }));
+            return;
+        }
+        const orig = origUrlsRef.current[asset.id];
+        if (orig && ((asset.width ?? 0) > 960 || (asset.height ?? 0) > 960)) {
+            const blob = await fetch(orig).then((r) => r.blob()).catch(() => null);
+            if (blob) void generateProxy(asset, blob);
+        }
+    }, [ctx, setPreviewUrl, generateProxy]);
+
     /** 工程重开/切回页面后恢复素材预览：本地素材读 ctx.files 本体，画布素材按 storageKey。 */
     const restoreSourceUrls = useCallback(async (p: Project) => {
         for (const asset of p.assets) {
             if (urlsRef.current[asset.id]) continue;
             try {
                 const local = await ctx.files.read(`media:${asset.id}`).catch(() => null);
-                if (local) { setAssetUrl(asset.id, URL.createObjectURL(local)); continue; }
+                if (local) { setAssetUrl(asset.id, URL.createObjectURL(local)); void attachProxy(asset); continue; }
                 if (!asset.source?.storageKey) continue;
                 const blob = await ctx.media.read(asset.source.storageKey, undefined, ctx.signal);
                 setAssetUrl(asset.id, URL.createObjectURL(blob));
+                void attachProxy(asset);
             } catch { /* 本体不在/节点已删：留「需重新关联」 */ }
         }
-    }, [ctx, setAssetUrl]);
+    }, [ctx, setAssetUrl, attachProxy]);
 
     /** 把本地文件本体存进宿主插件存储；失败返回文件名，由调用方明确提示，不静默丢。 */
     const persistMedia = useCallback(async (assetId: string, file: File): Promise<boolean> => {
@@ -335,7 +386,7 @@ function Editor({ ctx }: PluginPageProps) {
         if (Math.abs(v.currentTime - target) > 0.25) v.currentTime = target;
         v.playbackRate = mainClip.speed;
         v.muted = !!mainTrack?.muted;
-        v.volume = Math.min(1, Math.max(0, Math.pow(10, mainClip.volumeDb / 20)));
+        v.volume = clipGain(mainClip, playhead, false, false);
         if (playing && v.paused) v.play().catch(() => {});
         if (!playing && !v.paused) v.pause();
     }, [mainClip, mainAsset, mainUrl, mainTrack, playhead, playing, fps]);
@@ -354,7 +405,36 @@ function Editor({ ctx }: PluginPageProps) {
     const overlayClips = useMemo(() => project.clips
         .filter((c) => c.trackId === "track_overlay" && playhead >= c.startFrame && playhead < c.startFrame + c.durationFrames)
         .sort((a, b) => a.startFrame - b.startFrame), [project.clips, playhead]);
-    // 叠加轨预览同步（此前预览只播主轨；本批画中画需可见可拖）
+    /** 预览混播增益：音量 dB + 淡入淡出；BGM 在配音在场时自动压低（导出 sidechain 的预览近似）。 */
+    const voiceActive = project.clips.some((c) => c.trackId === "track_voice" && playhead >= c.startFrame && playhead < c.startFrame + c.durationFrames);
+    const clipGain = useCallback((clip: Clip, ph: number, isBgm: boolean, duck: boolean) => {
+        const local = ph - clip.startFrame;
+        let g = Math.pow(10, clip.volumeDb / 20);
+        if (clip.fadeInFrames > 0) g *= Math.max(0, Math.min(1, local / clip.fadeInFrames));
+        if (clip.fadeOutFrames > 0) g *= Math.max(0, Math.min(1, (clip.durationFrames - local) / clip.fadeOutFrames));
+        if (isBgm && duck) g *= 0.25;
+        return Math.min(1, Math.max(0, g));
+    }, []);
+    // 配音/BGM 混播元素同步：多 media 元素共用播放头时钟，漂移超 0.3s 纠偏防失步。
+    const mixClips = useMemo(() => project.clips.filter((c) =>
+        (c.trackId === "track_voice" || c.trackId === "track_bgm")
+        && playhead >= c.startFrame && playhead < c.startFrame + c.durationFrames), [project.clips, playhead]);
+    useEffect(() => {
+        const root = previewRef.current; if (!root) return;
+        root.querySelectorAll<HTMLAudioElement>("audio[data-mix-clip]").forEach((el) => {
+            const clip = mixClips.find((c) => c.id === el.dataset.mixClip);
+            if (!clip) return;
+            const track = project.tracks.find((t) => t.id === clip.trackId);
+            const target = (clip.sourceInFrame + (playhead - clip.startFrame) * clip.speed) / fps;
+            if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
+            el.playbackRate = clip.speed;
+            el.muted = !!track?.muted;
+            el.volume = clipGain(clip, playhead, clip.trackId === "track_bgm", voiceActive);
+            if (playing && el.paused) el.play().catch(() => {});
+            if (!playing && !el.paused) el.pause();
+        });
+    }, [mixClips, playhead, playing, fps, project.tracks, clipGain, voiceActive]);
+    // 叠加轨预览同步（画中画可见可拖 + 原声混播）
     useEffect(() => {
         const root = previewRef.current; if (!root) return;
         root.querySelectorAll<HTMLVideoElement>("video[data-overlay-clip]").forEach((v) => {
@@ -363,10 +443,13 @@ function Editor({ ctx }: PluginPageProps) {
             const target = (clip.sourceInFrame + (playhead - clip.startFrame) * clip.speed) / fps;
             if (Math.abs(v.currentTime - target) > 0.3) v.currentTime = target;
             v.playbackRate = clip.speed;
+            const track = project.tracks.find((t) => t.id === clip.trackId);
+            v.muted = !!track?.muted;
+            v.volume = clipGain(clip, playhead, false, false);
             if (playing && v.paused) v.play().catch(() => {});
             if (!playing && !v.paused) v.pause();
         });
-    }, [overlayClips, playhead, playing, fps]);
+    }, [overlayClips, playhead, playing, fps, project.tracks, clipGain]);
     // LUT 预览：canvas 三线性采样（导出 lut3d 四面体插值，观感对齐）
     const mainLut = useMemo(() => (mainClip?.color?.lut ? parseCube(mainClip.color.lut.cube) : null), [mainClip?.color?.lut]);
     useEffect(() => {
@@ -436,6 +519,7 @@ function Editor({ ctx }: PluginPageProps) {
         setNotice(failed.length
             ? `已导入 ${added.length} 个素材；${failed.length} 个保存失败（存储空间不足？），切页后需重新关联：${failed.join("、")}`
             : `已导入 ${added.length} 个素材`);
+        added.forEach((asset, i) => void generateProxy(asset, probed[i].file));
     };
 
     /** 重新关联：按文件名批量匹配失效素材；指定 target 时只关联那一个。 */
@@ -485,6 +569,11 @@ function Editor({ ctx }: PluginPageProps) {
     const addToTimeline = (asset: Asset) => {
         const trackId = asset.kind === "audio" ? "track_bgm" : "track_main";
         const clip = appendClip(projectRef.current, asset.id, trackId, Math.min(asset.durationFrames, 5 * fps));
+        patchClips([...projectRef.current.clips, clip]);
+        setSelected(clip.id);
+    };
+    const addToVoice = (asset: Asset) => {
+        const clip = appendClip(projectRef.current, asset.id, "track_voice", Math.min(asset.durationFrames, 5 * fps));
         patchClips([...projectRef.current.clips, clip]);
         setSelected(clip.id);
     };
@@ -596,6 +685,71 @@ function Editor({ ctx }: PluginPageProps) {
         window.addEventListener("pointerup", up);
     };
 
+    /** 一键导出 MP4：插件生成 FFmpeg 参数（占位符），本地服务受限执行，进度轮询，成片下载。 */
+    const doExport = async () => {
+        const p = projectRef.current;
+        setExportState({ phase: "准备素材", progress: 0 });
+        try {
+            const usedIds = [...new Set(p.clips.map((c) => c.assetId).filter(Boolean))] as string[];
+            const assets: { id: string; name: string; size: number }[] = [];
+            const blobs: Blob[] = [];
+            for (const id of usedIds) {
+                const asset = p.assets.find((a) => a.id === id)!;
+                const url = origUrlsRef.current[id] ?? urlsRef.current[id];
+                if (!url) throw new Error(`素材「${asset.name}」未关联，先重新关联再导出`);
+                const blob = await fetch(url).then((r) => r.blob());
+                assets.push({ id, name: asset.name, size: blob.size });
+                blobs.push(blob);
+            }
+            const common = {
+                outputPath: "evercut-output", quality: exportQuality,
+                loudnessTargetLufs: exportLoudness ? -14 : null, duckBgm: exportDuck,
+                fontFile: "evercut-font",
+                resolvePath: (id: string) => `evercut-asset:${id}`,
+                resolveLutPath: (c: Clip) => `evercut-lut:${c.id}`,
+            };
+            const cmdX = buildExportCommand(p, { ...common, encoder: "x264" });
+            const cmdN = buildExportCommand(p, { ...common, encoder: "nvenc" });
+            const luts = p.clips.filter((c) => c.color?.lut).map((c) => ({ clipId: c.id, text: c.color!.lut!.cube }));
+            const header = new TextEncoder().encode(JSON.stringify({
+                argvX264: cmdX.args, argvNvenc: cmdN.args, durationSec: cmdX.durationSec,
+                fileName: `${p.name || "evercut"}.mp4`, assets, luts,
+            }));
+            const len = new Uint8Array(4);
+            new DataView(len.buffer).setUint32(0, header.length);
+            const body = new Blob([len, header, ...blobs]);
+            setExportState({ phase: "上传素材", progress: 0 });
+            const jobId = await new Promise<string>((resolve, reject) => {
+                const xhr = new XMLHttpRequest();
+                xhr.open("POST", "/api/evercut/render");
+                xhr.upload.onprogress = (e) => { if (e.lengthComputable) setExportState({ phase: "上传素材", progress: e.loaded / e.total * 0.3 }); };
+                xhr.onload = () => {
+                    try {
+                        const j = JSON.parse(xhr.responseText);
+                        if (xhr.status === 200 && j.jobId) resolve(j.jobId);
+                        else reject(new Error(j.error ?? `HTTP ${xhr.status}`));
+                    } catch { reject(new Error("本地服务无响应（纯 Web 模式不能导出，请用本地版 Everboard）")); }
+                };
+                xhr.onerror = () => reject(new Error("连不上本地服务（纯 Web 模式不能导出，请用本地版 Everboard）"));
+                xhr.send(body);
+            });
+            for (;;) {
+                await new Promise((r) => setTimeout(r, 600));
+                const j = await fetch(`/api/evercut/render/${jobId}`).then((r) => r.json());
+                if (j.status === "done") { setExportState({ phase: "完成", progress: 1, jobId, encoder: j.encoder }); break; }
+                if (j.status === "error") throw new Error(j.error ?? "渲染失败");
+                setExportState({ phase: "渲染中", progress: 0.3 + (j.progress ?? 0) * 0.7 });
+            }
+        } catch (err) {
+            setExportState({ phase: "失败", progress: 0, error: err instanceof Error ? err.message : String(err) });
+        }
+    };
+    useEffect(() => {
+        if (!exportOpen) return;
+        fetch("/api/evercut/health").then((r) => r.json()).then((j) => setRenderHealth({ ffmpeg: !!j.ffmpeg, nvenc: !!j.nvenc }))
+            .catch(() => setRenderHealth({ ffmpeg: false, nvenc: false }));
+    }, [exportOpen]);
+
     const timelineWidth = Math.max(900, (total + fps * 5) * pxPerFrame);
     const missingCount = project.assets.filter((a) => !urls[a.id]).length;
     return (
@@ -665,11 +819,12 @@ function Editor({ ctx }: PluginPageProps) {
                                         : <div className="evercut-asset-ph">{a.kind === "audio" ? <Volume2 size={20} /> : urls[a.id] ? a.name.slice(0, 2) : "需重新关联"}</div>}
                                 <div className="evercut-asset-name">{a.name}</div>
                                 <div className={`evercut-asset-meta${urls[a.id] ? "" : " evercut-warn"}`}>
-                                    {(a.durationFrames / fps).toFixed(1)}s{a.source ? " · 画布节点" : ""}{urls[a.id] ? "" : " · 需重新关联"}
+                                    {(a.durationFrames / fps).toFixed(1)}s{a.source ? " · 画布节点" : ""}{urls[a.id] ? "" : " · 需重新关联"}{proxyStatus[a.id] ? ` · ${proxyStatus[a.id]}` : ""}
                                 </div>
                                 {urls[a.id]
                                     ? <span className="evercut-row"><button className="evercut-mini" onClick={() => addToTimeline(a)}><Plus size={13} /> 上轨</button>
-                                        {a.kind !== "audio" && <button className="evercut-mini" onClick={() => addToOverlay(a)}>叠加</button>}</span>
+                                        {a.kind !== "audio" && <button className="evercut-mini" onClick={() => addToOverlay(a)}>叠加</button>}
+                                        {a.kind === "audio" && <button className="evercut-mini" onClick={() => addToVoice(a)}>配音</button>}</span>
                                     : <button className="evercut-mini" onClick={() => { relinkTargetRef.current = a.id; relinkInputRef.current?.click(); }}><Link2 size={13} /> 重新关联</button>}
                             </div>
                         ))}
@@ -709,7 +864,7 @@ function Editor({ ctx }: PluginPageProps) {
                                     onPointerDown={(e) => onPipPointer(e, clip, "move")}>
                                     {asset.kind === "image"
                                         ? <img src={url} alt="" draggable={false} />
-                                        : <video data-overlay-clip={clip.id} src={url} muted playsInline preload="auto" />}
+                                        : <video data-overlay-clip={clip.id} src={url} playsInline preload="auto" />}
                                     <div className="evercut-pip-resize" onPointerDown={(e) => onPipPointer(e, clip, "resize")} />
                                 </div>
                             );
@@ -717,6 +872,11 @@ function Editor({ ctx }: PluginPageProps) {
                         {/* 抖音安全区是竖版口径：横屏/方图隐藏，不套竖版框。 */}
                         {safeArea && project.settings.height > project.settings.width &&
                             <div className="evercut-safe-area"><span>抖音安全区</span></div>}
+                        {mixClips.map((clip) => {
+                            const asset = clip.assetId ? project.assets.find((a) => a.id === clip.assetId) : null;
+                            const url = asset ? urls[asset.id] : undefined;
+                            return url ? <audio key={clip.id} data-mix-clip={clip.id} src={url} preload="auto" /> : null;
+                        })}
                         {activeSub?.text && <div className="evercut-subtitle-preview" style={{ fontSize: project.subtitleStyle.fontSize * 0.55 }}>{activeSub.text}</div>}
                     </div>
                     <div className="evercut-transport">
@@ -897,14 +1057,37 @@ function Editor({ ctx }: PluginPageProps) {
             {notice && <div className="evercut-notice" onClick={() => setNotice("")}>{notice}</div>}
             {exportOpen && (
                 <div className="evercut-modal-mask"><div className="evercut-modal">
-                    <h3>导出工程文件</h3>
-                    <p>浏览器里跑不了 FFmpeg，插件版不直接出 MP4。下载 <b>.evercut</b> 工程文件后，用 EverCut 独立版打开即可渲染导出（NVENC 硬件编码、响度目标、BGM 自动压低都在独立版）；工程格式与独立版/核心 CLI 完全一致，当前画幅 {ratioLabel(project.settings.width, project.settings.height)} {project.settings.width}×{project.settings.height} 会随工程带走。</p>
-                    <p>注意：工程文件只存剪辑数据与素材引用，不含媒体本体。本地导入的素材在独立版打开时按文件名/路径重新关联；画布节点素材带 source 引用（projectId/nodeId/storageKey）。</p>
+                    <h3>导出 MP4</h3>
+                    <p>画幅 {ratioLabel(project.settings.width, project.settings.height)} {project.settings.width}×{project.settings.height} · 时长 {fmtTime(total, fps)}。
+                    {renderHealth === null ? " 正在检测本机 FFmpeg…"
+                        : renderHealth.ffmpeg ? ` 本机 FFmpeg 可用${renderHealth.nvenc ? "，NVENC 硬件编码优先" : "，软件编码 x264"}。`
+                        : " 未检测到本机 FFmpeg：请安装 FFmpeg 并加入 PATH 后重启 Everboard（纯 Web 模式不能导出）。"}</p>
+                    <div className="evercut-prop-list">
+                        <label>画质
+                            <select value={exportQuality} onChange={(e) => setExportQuality(e.target.value as never)}>
+                                <option value="douyin">发布（推荐）</option><option value="master">母版</option><option value="draft">草稿（快）</option>
+                            </select></label>
+                        <label className="evercut-row-check"><input type="checkbox" checked={exportLoudness} onChange={(e) => setExportLoudness(e.target.checked)} /> 响度标准化 -14 LUFS</label>
+                        <label className="evercut-row-check"><input type="checkbox" checked={exportDuck} onChange={(e) => setExportDuck(e.target.checked)} /> BGM 自动压低（配音在场时）</label>
+                    </div>
+                    {exportState.phase !== "idle" && (
+                        <div>
+                            <div className="evercut-muted">{exportState.phase}{exportState.encoder ? ` · ${exportState.encoder}` : ""} {Math.round(exportState.progress * 100)}%</div>
+                            <div className="evercut-progress"><div style={{ width: `${exportState.progress * 100}%` }} /></div>
+                            {exportState.error && <div className="evercut-warn">{exportState.error}</div>}
+                        </div>
+                    )}
                     <div className="evercut-row evercut-end">
-                        <button onClick={() => setExportOpen(false)}>关闭</button>
-                        <button className="evercut-primary" onClick={() => { downloadJson(project); setExportOpen(false); setNotice("工程文件已下载"); }}>
-                            <Download size={15} /> 下载 .evercut
+                        <button onClick={() => { downloadJson(project); setNotice("工程文件已下载"); }}>
+                            <Download size={15} /> 下载 .evercut 工程
                         </button>
+                        <button onClick={() => setExportOpen(false)}>关闭</button>
+                        {exportState.phase === "完成" && exportState.jobId
+                            ? <a className="evercut-primary evercut-download" href={`/api/evercut/render/${exportState.jobId}/file`} download={`${project.name || "evercut"}.mp4`}>
+                                <Download size={15} /> 下载成片 MP4</a>
+                            : <button className="evercut-primary" disabled={!renderHealth?.ffmpeg || ["准备素材", "上传素材", "渲染中"].includes(exportState.phase)}
+                                onClick={() => void doExport()}>
+                                <Download size={15} /> 开始导出</button>}
                     </div>
                 </div></div>
             )}

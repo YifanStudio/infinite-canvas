@@ -1,6 +1,7 @@
 import { ModelTasks } from "../models/tasks.js";
 import type { PluginManager } from "../plugins/manager.js";
 import { mountPlugins } from "./plugins.js";
+import { mountEvercut } from "./evercut.js";
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import type { Server } from "node:http";
 import { WebSocketServer } from "ws";
@@ -28,7 +29,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         res.setHeader("X-Content-Type-Options", "nosniff");
         const origin = req.headers.origin;
         const sameOrigin = !origin || origin === `http://${req.headers.host}`;
-        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins)(?:\/|$)/i.test(req.path);
+        const storageRequest = /^\/api\/(?:archive|storage|storage-inspection|assets|models|channels|network|workspace-config|plugins|evercut)(?:\/|$)/i.test(req.path);
         if (storageRequest && !sameOrigin) return void res.sendStatus(403);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Headers", "content-type,x-canvas-client-id,x-canvas-project-id,mcp-protocol-version,mcp-session-id");
@@ -45,6 +46,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
     app.use(express.json({ limit: "30mb" }));
     if (options?.plugins) mountPlugins(app, options.plugins);
+    if (options) mountEvercut(app);
     if (options) mountModels(app, options.storage, options.tasks ?? new ModelTasks(options.storage));
     if (options) mountWorkspaceConfig(app, options.storage);
     app.get("/health", (_req, res) => res.json(session.health()));

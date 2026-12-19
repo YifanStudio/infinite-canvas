@@ -95,3 +95,6 @@
 .evercut-kf-list, .evercut-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
 .evercut-kf-list button, .evercut-preset-row button { padding: 3px 8px; font-size: 12px; }
 .evercut-row input[type="range"] { flex: 1; min-width: 0; }
+.evercut-progress{height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin:8px 0}
+.evercut-progress>div{height:100%;background:#E8A33D;transition:width .3s ease}
+.evercut-download{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
