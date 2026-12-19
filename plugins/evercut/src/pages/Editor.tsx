@@ -98,7 +98,8 @@ function Editor({ ctx }: PluginPageProps) {
     useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(t); }, [notice]);
     const [canvasNodes, setCanvasNodes] = useState<PendingNode[]>([]);
     const [canvasHint, setCanvasHint] = useState("");
-    // assetId -> objectURL 运行时映射，不进工程 JSON；重开后失效的素材靠重新关联/画布 source 恢复。
+    // assetId -> objectURL 运行时映射，不进工程 JSON。本地导入的媒体本体存宿主 ctx.files
+// （插件私有 Blob 存储，键 media:<assetId>），页面卸载/刷新后自动恢复；画布素材按 source 恢复。
     const [urls, setUrls] = useState<Record<string, string>>({});
     const urlsRef = useRef<Record<string, string>>({});
     const projectRef = useRef(project);
@@ -199,16 +200,25 @@ function Editor({ ctx }: PluginPageProps) {
         return { project: next, added, failed };
     }, [ctx, setAssetUrl]);
 
-    /** 工程重开后，带画布 source 的素材自动按 storageKey 恢复预览。 */
+    /** 工程重开/切回页面后恢复素材预览：本地素材读 ctx.files 本体，画布素材按 storageKey。 */
     const restoreSourceUrls = useCallback(async (p: Project) => {
         for (const asset of p.assets) {
-            if (!asset.source?.storageKey || urlsRef.current[asset.id]) continue;
+            if (urlsRef.current[asset.id]) continue;
             try {
+                const local = await ctx.files.read(`media:${asset.id}`).catch(() => null);
+                if (local) { setAssetUrl(asset.id, URL.createObjectURL(local)); continue; }
+                if (!asset.source?.storageKey) continue;
                 const blob = await ctx.media.read(asset.source.storageKey, undefined, ctx.signal);
                 setAssetUrl(asset.id, URL.createObjectURL(blob));
-            } catch { /* 节点已删或媒体不在本机：留「需重新关联」 */ }
+            } catch { /* 本体不在/节点已删：留「需重新关联」 */ }
         }
     }, [ctx, setAssetUrl]);
+
+    /** 把本地文件本体存进宿主插件存储；失败返回文件名，由调用方明确提示，不静默丢。 */
+    const persistMedia = useCallback(async (assetId: string, file: File): Promise<boolean> => {
+        try { await ctx.files.write(`media:${assetId}`, file); return true; }
+        catch { return false; }
+    }, [ctx]);
 
     const refreshCanvasNodes = useCallback(() => {
         try {
@@ -312,22 +322,34 @@ function Editor({ ctx }: PluginPageProps) {
             (item) => byName.get(item.path)!.info);
         added.forEach((asset, i) => setAssetUrl(asset.id, probed[i].url));
         commit(next);
-        setNotice(`已导入 ${added.length} 个素材`);
+        const failed: string[] = [];
+        for (let i = 0; i < added.length; i++) {
+            if (!(await persistMedia(added[i].id, probed[i].file))) failed.push(added[i].name);
+        }
+        setNotice(failed.length
+            ? `已导入 ${added.length} 个素材；${failed.length} 个保存失败（存储空间不足？），切页后需重新关联：${failed.join("、")}`
+            : `已导入 ${added.length} 个素材`);
     };
 
     /** 重新关联：按文件名批量匹配失效素材；指定 target 时只关联那一个。 */
-    const relinkFiles = (files: File[]) => {
+    const relinkFiles = async (files: File[]) => {
         const targetId = relinkTargetRef.current;
         relinkTargetRef.current = null;
         let matched = 0;
+        const failed: string[] = [];
         for (const file of files) {
             const asset = targetId
                 ? projectRef.current.assets.find((a) => a.id === targetId)
                 : projectRef.current.assets.find((a) => !urlsRef.current[a.id] && (a.name === file.name || a.path.split(/[\\/]/).pop() === file.name));
-            if (asset) { setAssetUrl(asset.id, URL.createObjectURL(file)); matched += 1; }
+            if (asset) {
+                setAssetUrl(asset.id, URL.createObjectURL(file)); matched += 1;
+                if (!(await persistMedia(asset.id, file))) failed.push(asset.name);
+            }
             if (targetId) break;
         }
-        setNotice(matched ? `已重新关联 ${matched} 个素材` : "没有匹配到需重新关联的素材（按文件名匹配）");
+        setNotice(failed.length
+            ? `已重新关联 ${matched} 个素材；${failed.length} 个保存失败（存储空间不足？）：${failed.join("、")}`
+            : matched ? `已重新关联 ${matched} 个素材` : "没有匹配到需重新关联的素材（按文件名匹配）");
     };
 
     const importProjectFile = async (file: File) => {
@@ -336,12 +358,18 @@ function Editor({ ctx }: PluginPageProps) {
             if (parsed.schemaVersion !== 1) throw new Error("schemaVersion 不支持");
             const errs = validateProject(parsed);
             if (errs.length) throw new Error(errs[0]);
+            // 清理旧工程本地素材本体，避免插件存储留垃圾（新工程同 id 的保留）。
+            for (const old of projectRef.current.assets) {
+                if (!old.source && !parsed.assets.some((a) => a.id === old.id)) {
+                    void ctx.files.remove(`media:${old.id}`).catch(() => {});
+                }
+            }
             Object.values(urlsRef.current).forEach((u) => URL.revokeObjectURL(u));
             urlsRef.current = {}; setUrls({});
             undoStack.current = []; redoStack.current = [];
             setProject(parsed); setPlayhead(0); setSelected(null);
             await restoreSourceUrls(parsed);
-            setNotice("工程已导入；本地素材点「重新关联」按文件名批量恢复预览");
+            setNotice("工程已导入；本机存过的素材自动恢复，其余点「重新关联」按文件名批量恢复");
         } catch (err) {
             setNotice(`导入失败：${err instanceof Error ? err.message : "不是有效的 .evercut 工程文件"}`);
         }
@@ -397,6 +425,23 @@ function Editor({ ctx }: PluginPageProps) {
         window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     };
 
+    /** 播放头 scrub：标尺/手柄按下拖动，预览实时跟随；originX 为时间线 0 帧的屏幕 x。 */
+    const startScrub = (e: React.PointerEvent, originX: number) => {
+        e.preventDefault();
+        const wasPlaying = playing;
+        setPlaying(false);
+        const apply = (clientX: number) => setPlayhead(Math.max(0, Math.min(total, (clientX - originX) / pxPerFrame)));
+        apply(e.clientX);
+        const move = (ev: PointerEvent) => apply(ev.clientX);
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            if (wasPlaying) setPlaying(true);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    };
+
     const timelineWidth = Math.max(900, (total + fps * 5) * pxPerFrame);
     const missingCount = project.assets.filter((a) => !urls[a.id]).length;
     return (
@@ -406,7 +451,7 @@ function Editor({ ctx }: PluginPageProps) {
             <input ref={importInputRef} className="evercut-hidden-input" type="file" multiple accept={MEDIA_ACCEPT}
                 onChange={(e) => { void importFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
             <input ref={relinkInputRef} className="evercut-hidden-input" type="file" multiple accept={MEDIA_ACCEPT}
-                onChange={(e) => { relinkFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
+                onChange={(e) => { void relinkFiles([...(e.target.files ?? [])]); e.target.value = ""; }} />
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
@@ -556,8 +601,7 @@ function Editor({ ctx }: PluginPageProps) {
                 <div className="evercut-timeline-scroll">
                     <div className="evercut-timeline-inner" style={{ width: timelineWidth + 92 }}>
                         <div className="evercut-ruler" onPointerDown={(e) => {
-                            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                            setPlayhead(Math.max(0, (e.clientX - rect.left) / pxPerFrame));
+                            startScrub(e, (e.currentTarget as HTMLElement).getBoundingClientRect().left);
                         }}>
                             {Array.from({ length: Math.ceil(total / fps) + 6 }, (_, s) => (
                                 <span key={s} style={{ left: s * fps * pxPerFrame }}>{s}s</span>
@@ -589,7 +633,11 @@ function Editor({ ctx }: PluginPageProps) {
                                 </div>
                             </div>
                         ))}
-                        <div className="evercut-playhead" style={{ left: 92 + playhead * pxPerFrame }} />
+                        <div className="evercut-playhead" style={{ left: 92 + playhead * pxPerFrame }}
+                            onPointerDown={(e) => {
+                                const inner = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
+                                startScrub(e, inner.left + 92);
+                            }} />
                     </div>
                 </div>
             </section>
