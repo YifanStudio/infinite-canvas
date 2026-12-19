@@ -3,7 +3,7 @@
 // 工程走 ctx.projectData（无项目作用域时回退 ctx.storage），导出改为下载 .evercut 工程文件。
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    ArrowLeft, Captions, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
+    ArrowLeft, Captions, Home, Menu, Download, FolderOpen, Link2, Pause, Play, Plus, Redo2, RefreshCw, Save, Scissors,
     Shield, Trash2, Undo2, Upload, Volume2, VolumeX, Eye, EyeOff, Diamond, Palette, X, Clapperboard, AlertTriangle, CheckCircle2, ListChecks,
 } from "lucide-react";
 import type { PluginPage, PluginPageProps } from "@infinite-canvas/plugin-sdk";
@@ -130,6 +130,7 @@ function Editor({ ctx }: PluginPageProps) {
     const [projects, setProjects] = useState<Project[]>(() => [createProject("未命名工程")]);
     const [activeId, setActiveId] = useState<string | null>(null);
     const [view, setView] = useState<"overview" | "editor">("overview");
+    const [menuOpen, setMenuOpen] = useState(false);
     const [newName, setNewName] = useState("");
     const project = projects.find((x) => x.id === activeId) ?? projects[0];
     const setProject = useCallback((p: Project) => {
@@ -595,7 +596,7 @@ function Editor({ ctx }: PluginPageProps) {
             Object.values(urlsRef.current).forEach((u) => URL.revokeObjectURL(u));
             urlsRef.current = {}; setUrls({});
             undoStack.current = []; redoStack.current = [];
-            setProject(parsed); setView("editor"); { const u = new URL(window.location.href); u.searchParams.set("project", parsed.id); window.history.pushState(null, "", u); } setPlayhead(0); setSelected(null);
+            setProject(parsed); setView("editor"); { const u = new URL(window.location.href); u.searchParams.set("project", parsed.id); window.history.pushState(null, "", u); window.dispatchEvent(new PopStateEvent("popstate")); } setPlayhead(0); setSelected(null);
             await restoreSourceUrls(parsed);
             setNotice("工程已导入；本机存过的素材自动恢复，其余点「重新关联」按文件名批量恢复");
         } catch (err) {
@@ -947,6 +948,7 @@ function Editor({ ctx }: PluginPageProps) {
         const url = new URL(window.location.href);
         url.searchParams.set("project", p.id);
         window.history.pushState(null, "", url);
+        window.dispatchEvent(new PopStateEvent("popstate"));
         void restoreSourceUrls(p);
     };
     const createCutProject = () => {
@@ -1021,10 +1023,31 @@ function Editor({ ctx }: PluginPageProps) {
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) void importProjectFile(f); e.target.value = ""; }} />
             <header className="evercut-topbar">
+                <div className="evercut-menu-wrap">
+                    <button className="evercut-menu-btn" aria-label="工作台菜单" aria-expanded={menuOpen}
+                        onClick={() => setMenuOpen((o) => !o)}><Menu size={16} /></button>
+                    {menuOpen && <>
+                        <button className="evercut-menu-backdrop" aria-label="关闭菜单" onClick={() => setMenuOpen(false)} />
+                        <div className="evercut-menu" role="menu">
+                            <button role="menuitem" onClick={() => { setMenuOpen(false); setView("overview");
+                                const url = new URL(window.location.href);
+                                url.searchParams.delete("project");
+                                window.history.pushState(null, "", url);
+                                window.dispatchEvent(new PopStateEvent("popstate")); }}>
+                                <ArrowLeft size={14} />全部工程</button>
+                            <button role="menuitem" onClick={() => { window.location.assign("/"); }}>
+                                <Home size={14} />主页</button>
+                            <div className="evercut-menu-sep" />
+                            <button role="menuitem" onClick={() => { setMenuOpen(false); projectInputRef.current?.click(); }}>
+                                <FolderOpen size={14} />导入工程</button>
+                        </div>
+                    </>}
+                </div>
                 <button onClick={() => { setView("overview");
                     const url = new URL(window.location.href);
                     url.searchParams.delete("project");
-                    window.history.pushState(null, "", url); }}
+                    window.history.pushState(null, "", url);
+                    window.dispatchEvent(new PopStateEvent("popstate")); }}
                     title="返回全部工程"><ArrowLeft size={14} />全部工程</button>
                 <div className="evercut-brand">Ever<span>Cut</span></div>
                 <div className="evercut-crumb">剪辑工作室 / <input className="evercut-proj-name" value={project.name}
@@ -1042,7 +1065,6 @@ function Editor({ ctx }: PluginPageProps) {
                 <div className="evercut-spacer" />
                 <button title="撤销 Ctrl+Z" onClick={undo}><Undo2 size={16} /></button>
                 <button title="重做 Ctrl+Y" onClick={redo}><Redo2 size={16} /></button>
-                <button onClick={() => projectInputRef.current?.click()}><FolderOpen size={16} /> 导入工程</button>
                 <button className={dramaOpen ? "evercut-on" : ""} onClick={() => setDramaOpen((o) => !o)}><Clapperboard size={16} /> 短剧</button>
                 <button onClick={() => void persist(project, true)}><Save size={16} /> 保存</button>
                 <button className="evercut-primary" onClick={() => setExportOpen(true)}><Download size={16} /> 导出</button>
@@ -1491,5 +1513,6 @@ export const editorPage: PluginPage = {
     title: "剪辑工作室",
     icon: <Scissors size={16} />,
     navigation: true,
+    immersiveWhen: "project",
     Content: Editor,
 };

@@ -411,6 +411,8 @@ export type PluginPage = {
     icon?: ReactNode;
     /** 为 true 时进入主导航；否则只能通过链接访问。 */
     navigation?: boolean;
+    /** URL 带此查询参数时进入沉浸模式：宿主隐藏主导航整页展示（如 ?project= 进工作台），无参数时保留导航（如总览）。 */
+    immersiveWhen?: string;
     Content: ComponentType<PluginPageProps>;
 };
 

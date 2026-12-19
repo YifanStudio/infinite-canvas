@@ -193,7 +193,7 @@
    web-ui-design：灯笼金只作选中/待审/气泡信号，间距 4/8 刻度，弱文字 #8f8f8f 保对比度；
    emil：过渡逐项属性、强 ease-out、按钮 :active 缩放；impeccable Operate 克制+逐项自检；
    interface-design：标签/金色/分段控件一处定义，数字 tabular-nums。 */
-.everscript-root{--es-bg:#191919;--es-panel:#1E1E1E;--es-card:#262626;--es-card2:#212121;--es-fg:#F2F2F2;--es-muted:#A8A8A8;--es-weak:#8F8F8F;--es-green:#8FBF7A;--es-red:#E08A7A}
+.everscript-root{--es-bg:var(--background,#0A0A0A);--es-panel:var(--card,#171717);--es-card:var(--secondary,#262626);--es-card2:var(--muted,#262626);--es-fg:var(--foreground,#F2F2F2);--es-muted:var(--muted-foreground,#A8A8A8);--es-weak:#8F8F8F;--es-border:var(--border,rgba(255,255,255,.10));--es-input:var(--background,#0A0A0A);--es-green:#8FBF7A;--es-red:#E08A7A}
 .es-topbar{overflow:hidden}
 .es-cur-ep{display:flex;align-items:center;gap:8px;color:var(--es-muted);font-size:13px;white-space:nowrap}
 .es-cur-ep b{color:var(--es-fg);font-weight:600}
@@ -326,11 +326,11 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
    深色为定版原样；浅色覆盖变量，底/面/字跟宿主语义变量走（含主题插件调色板），
    灯笼金在浅底加深保对比度，信号语义不变。 */
 :root:not(.dark) .everscript-root{
---es-bg:var(--background,#FAFAF8);--es-panel:var(--sidebar,#F4F4F2);--es-card:var(--card,#FFFFFF);--es-card2:#EFEFEC;
+--es-bg:var(--background,#FFFFFF);--es-panel:var(--card,#FFFFFF);--es-card:var(--secondary,#F5F5F5);--es-card2:var(--muted,#F5F5F5);
 --es-fg:var(--foreground,#1C1C1A);--es-muted:#595954;--es-weak:#6E6E68;
 --es-border:var(--border,rgba(0,0,0,.12));--es-soft:rgba(0,0,0,.07);
 --es-gold:#96600A;--es-green:#3E7C2E;--es-red:#B23A2A;
---es-input:#FFFFFF;--es-hover:rgba(0,0,0,.05);--es-hover-border:rgba(0,0,0,.32);
+--es-input:var(--background,#FFFFFF);--es-hover:rgba(0,0,0,.05);--es-hover-border:rgba(0,0,0,.32);
 --es-on-primary:#FFFFFF;--es-prompt-fg:#33332F;
 --es-thumb:linear-gradient(160deg,#D8DCE2,#B9BFC8 60%,#9AA1AB);
 --es-face:linear-gradient(150deg,#E3E6EA,#C9CED6 65%,#AFB6C0)}
@@ -343,7 +343,7 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 /* 1.2.0 剧本创作总览 + 对话起点卡 + 技能货架/模型面板。
    设计：暖灰中性分层、字号 28/20/14/12.5、卡片大圆角、胶囊筛选；
    灯笼金只作待审/选中信号；动效 160ms ease-out，按压 scale(.98)。 */
-.es-overview{flex:1;overflow-y:auto;padding:36px 40px 56px;max-width:1240px;width:100%;margin:0 auto}
+.es-overview{flex:1;overflow-y:auto;padding:36px clamp(24px,3vw,48px) 56px;width:100%}
 .es-ov-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;flex-wrap:wrap}
 .es-ov-head h1{font-size:28px;font-weight:650;letter-spacing:.01em;margin:0}
 .es-ov-head p{color:var(--es-muted);font-size:13px;margin:8px 0 0}
@@ -353,7 +353,7 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-ov-filters{display:flex;gap:10px;margin:26px 0 20px;flex-wrap:wrap}
 .es-ov-filters button{padding:8px 18px;border-radius:999px;font-size:13px;color:var(--es-muted)}
 .es-ov-filters button.es-on-pill{background:var(--es-fg);color:var(--es-bg);border-color:var(--es-fg);font-weight:600}
-.es-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:18px}
+.es-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:18px}
 .es-ov-card{background:var(--es-panel);border:1px solid var(--es-border);border-radius:18px;overflow:hidden;cursor:pointer;transition:transform 160ms cubic-bezier(.22,1,.36,1),border-color 160ms}
 .es-ov-card:hover{transform:translateY(-2px);border-color:var(--es-hover-border)}
 .es-ov-card:active{transform:scale(.99)}
@@ -408,3 +408,15 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-tp-params button{border-radius:999px;padding:5px 12px;font-size:12px}
 .es-tp-params small{width:100%;color:var(--es-weak)}
 .es-gen{width:100%;justify-content:center;margin-top:14px;height:38px;border-radius:11px}
+
+/* 工作台汉堡菜单（画布同款）：返回/主页/导入导出收纳，顶栏只留状态与送审 */
+.es-menu-wrap{position:relative;flex:none}
+.es-menu-btn{padding:6px 8px!important}
+.es-menu-backdrop{position:fixed;inset:0;z-index:40;background:transparent!important;border:none!important;cursor:default}
+.es-menu{position:absolute;top:calc(100% + 8px);left:0;z-index:41;min-width:208px;padding:6px;background:var(--es-panel);border:1px solid var(--es-border);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.45);display:flex;flex-direction:column;transform-origin:top left;animation:es-menu-in 160ms cubic-bezier(.22,1,.36,1)}
+@keyframes es-menu-in{from{opacity:0;transform:scale(.97) translateY(-4px)}to{opacity:1;transform:none}}
+.es-menu button{border:none!important;justify-content:flex-start;padding:9px 12px;border-radius:9px;font-size:13.5px;width:100%}
+.es-menu button:hover{background:var(--es-hover)}
+.es-menu button:focus-visible{outline:2px solid var(--es-gold);outline-offset:-2px}
+.es-menu-sep{height:1px;background:var(--es-soft);margin:6px 4px}
+@media (prefers-reduced-motion:reduce){.es-menu{animation:none}}

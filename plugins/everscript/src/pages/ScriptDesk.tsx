@@ -1,7 +1,7 @@
 // EverScript 剧本台页面：集/场/镜管理、审阅门与定版锁、资产引用、看板、
 // 右侧对话栏直连本机队列服务（127.0.0.1:18741，Cooper hook 轮询回复）。
 import { useCallback, useEffect, useMemo, useRef, useState} from "react";
-import { ArrowLeft, BookOpenText, Check, ChevronRight, Copy, Cpu, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Search, Send, Sparkles, Trash2, Undo2, Upload, X} from "lucide-react";
+import { ArrowLeft, BookOpenText, Home, Menu, Check, ChevronRight, Copy, Cpu, Download, Lock, MessageSquare, PanelRightClose, PanelRightOpen, Plus, Search, Send, Sparkles, Trash2, Undo2, Upload, X} from "lucide-react";
 import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
@@ -46,12 +46,14 @@ const pushProjectUrl = (id: string | null) => {
     const url = new URL(window.location.href);
     if (id) url.searchParams.set("project", id); else url.searchParams.delete("project");
     window.history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
 };
 function ScriptDesk({ ctx}: PluginPageProps) {
 const [projects, setProjects] = useState<ScriptProject[]>(() => [createProject("未命名项目")]);
 const [activeId, setActiveId] = useState<string | null>(null);
 const [archived, setArchived] = useState<Record<string, boolean>>({});
 const [view, setView] = useState<"overview" | "desk">("overview");
+const [menuOpen, setMenuOpen] = useState(false);
 const [libFilter, setLibFilter] = useState<LibFilter>("all");
 const [newName, setNewName] = useState("");
 const project = projects.find((x) => x.id === activeId) ?? projects[0];
@@ -612,6 +614,37 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
     return (
         <div className="everscript-root">
             <header className="es-topbar">
+                <div className="es-menu-wrap">
+                    <button className="es-menu-btn" aria-label="工作台菜单" aria-expanded={menuOpen}
+                        onClick={() => setMenuOpen((o) => !o)}><Menu size={16} /></button>
+                    {menuOpen && <>
+                        <button className="es-menu-backdrop" aria-label="关闭菜单" onClick={() => setMenuOpen(false)} />
+                        <div className="es-menu" role="menu">
+                            <button role="menuitem" onClick={() => { setMenuOpen(false); setView("overview"); pushProjectUrl(null); }}>
+                                <ArrowLeft size={14} />全部剧本</button>
+                            <button role="menuitem" onClick={() => { window.location.assign("/"); }}>
+                                <Home size={14} />主页</button>
+                            <div className="es-menu-sep" />
+                            <button role="menuitem" onClick={() => { setMenuOpen(false); loadSample(); }}>载入示例</button>
+                            <button role="menuitem" onClick={() => { setMenuOpen(false); importRef.current?.click(); }}>
+                                <Upload size={14} />导入剧本</button>
+                            <button role="menuitem" onClick={() => { setMenuOpen(false);
+                                download(`${project.name}.md`, exportMarkdown(project), "text/markdown;charset=utf-8"); }}>
+                                <Download size={14} />导出 MD</button>
+                            <button role="menuitem" onClick={() => { setMenuOpen(false);
+                                download(`${project.name}.everscript.json`, JSON.stringify(project, null, 2), "application/json"); }}>
+                                <Download size={14} />导出工程</button>
+                            {ep?.status === "review" && <>
+                                <div className="es-menu-sep" />
+                                <button role="menuitem" title="撤回本集送审，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
+                                    onClick={() => { setMenuOpen(false);
+                                        mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "draft"; },
+                                            `第 ${ep.no} 集撤回送审`); setNotice(`第 ${ep.no} 集已撤回送审，回到草稿`); }}>
+                                    <Undo2 size={14} />撤回送审</button>
+                            </>}
+                        </div>
+                    </>}
+                </div>
                 <button onClick={() => { setView("overview"); pushProjectUrl(null); }} title="返回全部剧本"><ArrowLeft size={13} />全部剧本</button>
                 <div className="es-brand">EverScript <span>剧本创作</span></div>
                 <input className="es-proj-name" value={project.name} aria-label="项目名"
@@ -620,18 +653,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 <div className="es-spacer" />
                 <div className="es-conn"><span className={`es-dot${chatOnline ? "" : " es-off"}`} />
                     {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}</div>
-                <button onClick={loadSample}>载入示例</button>
-                <button onClick={() => importRef.current?.click()}><Upload size={13} />导入</button>
                 <input ref={importRef} type="file" accept=".md,.markdown,.json,.everscript" className="es-hidden"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
-                <button onClick={() => download(`${project.name}.md`, exportMarkdown(project), "text/markdown;charset=utf-8")}>
-                    <Download size={13} />导出 MD</button>
-                <button onClick={() => download(`${project.name}.everscript.json`, JSON.stringify(project, null, 2), "application/json")}>
-                    导出工程</button>
-                {ep?.status === "review" && <button title="撤回本集送审，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
-                    onClick={() => { mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "draft"; },
-                        `第 ${ep.no} 集撤回送审`); setNotice(`第 ${ep.no} 集已撤回送审，回到草稿`); }}>
-                    <Undo2 size={13} />撤回送审</button>}
                 <button className="es-primary" disabled={!ep || ep.status === "locked"}
                     title={`把当前集全文经对话队列发给 ${chatTarget.name} 审（收件人跟随对话区对话对象），意见回对话区；定版仍由你拍`}
                     onClick={() => void sendForReview()}>
@@ -1234,5 +1257,6 @@ export const scriptDeskPage: PluginPage = {
     title: "剧本创作",
     icon: <BookOpenText size={16} />,
     navigation: true,
+    immersiveWhen: "project",
     Content: ScriptDesk,
 };

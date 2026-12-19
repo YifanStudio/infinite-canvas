@@ -71,7 +71,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         setNavOrder([]);
         try { localStorage.removeItem(NAV_ORDER_KEY); } catch { /* 同上 */ }
     }, []);
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
     const canvas = useMatch("/canvas/:id");
     const extension = useMatch("/extensions/:pageId");
     usePluginStore((state) => state.revision);
@@ -83,7 +83,9 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         id: slug, title: label, to: to ?? `/${slug}`, active: slug === "home" ? pathname === "/" : pathname.split("/")[1] === slug,
         icon: <Icon className="size-4" />,
     }));
+    let immersive = false;
     for (const { item, entry } of binding ? getPluginContributions(pages, binding) : []) {
+        if (extension?.params.pageId === entry.id && item.immersiveWhen && new URLSearchParams(search).has(item.immersiveWhen)) immersive = true;
         if (!item.navigation) continue;
         const to = `/extensions/${encodeURIComponent(entry.id)}`;
         const active = extension?.params.pageId === entry.id;
@@ -99,7 +101,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     const items = entries.filter((item) => !item.hidden);
     const actions = <UserStatusActions />;
     const navigation = <AppTopNav items={items} brand={brand} actions={actions} />;
-    const sidebar = !canvas;
+    const sidebar = !canvas && !immersive;
     const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(min-width: 64rem)").matches);
     const [sidebarCollapsed, setSidebarCollapsed] = useState(() => typeof window !== "undefined" && localStorage.getItem("workbench-sidebar-collapsed") === "1");
     const toggleSidebar = () => setSidebarCollapsed((value) => {
@@ -134,7 +136,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     return <NavigationCatalogContext.Provider value={entries}>
         <div className="flex h-dvh overflow-hidden bg-background text-foreground">
             <div className="h-full min-w-0 flex-1 overflow-hidden">
-                {!canvas && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
+                {!canvas && !immersive && layout && binding ? <PluginBoundary resetKey={layout} pluginId={layout.pluginId} contributionId={`${layout.point}/${layout.id}`} callbackName="Frame" fallback={standard}>
                     <LayoutFrame entry={layout} parentSignal={binding.signal} fallback={standard} items={items} actions={actions} navigation={navigation}>{page}</LayoutFrame>
                 </PluginBoundary> : standard}
             </div>
