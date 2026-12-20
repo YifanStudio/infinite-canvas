@@ -575,3 +575,6 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 
 .es-starters h3{display:flex;align-items:center;justify-content:space-between}
 .es-starters-close{padding:2px 6px}
+
+.es-export-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 4px;padding:8px;border:1px solid var(--es-border);border-radius:12px;background:var(--es-surface)}
+.es-export-bar>span{font-size:12.5px;font-weight:600;margin-right:2px}

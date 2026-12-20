@@ -6,7 +6,7 @@ import type { PluginPage, PluginPageProps} from "@infinite-canvas/plugin-sdk";
 import {
 ASSET_KIND_LABEL, PROMPT_KINDS, STATUS_LABEL, allShots, assetById, createProject, exportMarkdown,
 importMarkdown, latestPrompt, logHistory, newEpisode, newScene, newShot, now, refCount,
-sampleProject, uid, unfinalizedRefs, validateProject,
+sampleProject, uid, unfinalizedRefs, validateProject, buildPromptPack, type PackScope,
 type Asset, type AssetKind, type PromptKind, type ScriptProject, type Shot, type Status,
 } from "../core/model";
 import { COOPER, PERMISSION_LABEL, contactsSignature, loadContacts, type Contact } from "../core/contacts";
@@ -345,6 +345,7 @@ const up = () => { window.removeEventListener("pointermove", move); window.remov
 window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
 };
 const [candLabel, setCandLabel] = useState("");
+const [packScope, setPackScope] = useState<PackScope>("shot");
 const importRef = useRef<HTMLInputElement>(null);
 const chatLogRef = useRef<HTMLDivElement>(null);
 const projectDataOk = useRef<boolean | null>(null);
@@ -796,18 +797,14 @@ const list = shot.prompts[promptKind].map((v) => v.id === versionId? {...v, stat
 patchShot({ prompts: {...shot.prompts, [promptKind]: list}},
 `镜 ${shot.no} 提示词${STATUS_LABEL[status]}`);
 };
-const copyPromptPack = async () => {
-if (!shot) return;
-const refs = shot.assetRefs.map((id) => assetById(project, id)).filter(Boolean) as Asset[];
-const pack = [`${shot.shotSize} · ${shot.camera} · ${shot.durationSec} 秒`,
-`动作：${shot.action}`, shot.dialogue? `台词：${shot.dialogue}`: "",
-`引用资产：${refs.map((a) => `${a.name}（${STATUS_LABEL[a.status]}）`).join("、") || "无"}`,
-...PROMPT_KINDS.map(({ kind, label}) => {
-const v = latestPrompt(shot, kind);
-return v? `${label} v${v.version}：${v.text}`: "";
-})].filter(Boolean).join("\n");
-try { await navigator.clipboard.writeText(pack); setNotice("提示词包已复制，可去外部平台生成后回填候选");}
-catch { setNotice("复制失败，浏览器没给剪贴板权限");}
+const exportPack = async (mode: "copy" | "md" | "json") => {
+if (!shot || !scene || !ep) return;
+const pack = buildPromptPack(project, ep, scene, shot, packScope);
+if (mode === "copy") {
+try { await navigator.clipboard.writeText(pack.md); setNotice(`提示词包已复制（${pack.shotCount} 镜），去外部平台生成后回本镜登记候选`); }
+catch { setNotice("复制失败，浏览器没给剪贴板权限，可改下载 MD"); }
+} else if (mode === "md") { download(`${pack.title}.md`, pack.md, "text/markdown;charset=utf-8"); setNotice(`已下载 ${pack.title}.md（${pack.shotCount} 镜）`); }
+else { download(`${pack.title}.json`, pack.json, "application/json;charset=utf-8"); setNotice(`已下载 ${pack.title}.json（${pack.shotCount} 镜）`); }
 };
 
 // ---- 资产操作：改资产 → 引用镜标需复核 ----
@@ -1691,6 +1688,17 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             <h3>镜 {shot.no} <span className={badgeCls(shot.status)}>{STATUS_LABEL[shot.status]}</span>
                                 {shot.needsReview && <span className="es-badge es-warn">需复核</span>}</h3>
                             <p className="es-sub2">{scene.no} {scene.title} · 台词估时 {(shot.dialogue.replace(/[^一-鿿]/g, "").length / 4.5).toFixed(1)} 秒（4.5 字/秒）</p>
+                            <div className="es-export-bar">
+                                <span>导出提示词包</span>
+                                <select value={packScope} aria-label="导出范围" onChange={(e) => setPackScope(e.target.value as PackScope)}>
+                                    <option value="shot">单镜</option><option value="scene">整场</option><option value="episode">整集</option>
+                                </select>
+                                <button onClick={() => void exportPack("copy")}><Copy size={13} />复制</button>
+                                <button onClick={() => void exportPack("md")}><Download size={13} />MD</button>
+                                <button onClick={() => void exportPack("json")}><Download size={13} />JSON</button>
+                                <button className="es-primary" onClick={() => { setClosedSec((c) => ({ ...c, "shot-cands": false }));
+                                    document.getElementById("es-cands")?.scrollIntoView({ behavior: "smooth", block: "center" }); }}>回填登记生成结果</button>
+                            </div>
                             {secHead("shot-basic", "基本信息 · 剧本片段 / 动作台词")}
                             {!closedSec["shot-basic"] && <div className="es-fields">
                                 <label>镜号<input value={shot.no} onChange={(e) => patchShot({ no: e.target.value })} /></label>
@@ -1759,11 +1767,11 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 onChange={(e) => setPromptDraft(e.target.value)} style={{ marginTop: 8 }} />
                             <div className="es-row" style={{ marginTop: 6 }}>
                                 <button onClick={savePromptVersion} disabled={!promptDraft.trim()}>存为新版本</button>
-                                <button onClick={() => void copyPromptPack()}><Copy size={13} />复制提示词包</button>
+                                <button onClick={() => void exportPack("copy")}><Copy size={13} />复制本镜包</button>
                             </div>
 
                             </>}
-                            {secHead("shot-cands", "生成候选（V1 手动登记，V3 画布回填）")}
+                            <div id="es-cands">{secHead("shot-cands", "生成结果回填登记（外部平台生成后登记候选，★ 为入选）")}</div>
                             {!closedSec["shot-cands"] && <>
                             {shot.candidates.map((c) => (
                                 <div className="es-ver" key={c.id}>
@@ -1773,12 +1781,12 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 </div>
                             ))}
                             <div className="es-row" style={{ marginTop: 6 }}>
-                                <input value={candLabel} placeholder="候选名，如 首帧候选 2" onChange={(e) => setCandLabel(e.target.value)} />
+                                <input value={candLabel} placeholder="候选名，如 即梦首帧 2 / 可灵视频 1" onChange={(e) => setCandLabel(e.target.value)} />
                                 <button disabled={!candLabel.trim()} onClick={() => {
                                     patchShot({ candidates: [...shot.candidates,
                                         { id: uid(), label: candLabel.trim(), selected: shot.candidates.length === 0, createdAt: now() }] });
                                     setCandLabel("");
-                                }}>登记候选</button>
+                                }}>登记回填</button>
                             </div>
                             </>}
                         </>

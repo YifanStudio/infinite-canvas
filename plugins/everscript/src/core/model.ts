@@ -216,3 +216,52 @@ export function validateProject(v: unknown): ScriptProject | null {
     p.arcs ??= []; p.pendingDrafts ??= []; p.history ??= [];
     return p;
 }
+
+/** 提示词包：导出到外部平台（即梦/可灵等）生成用。含四类提示词最新版、引用资产清单与锁定块。 */
+export type PackScope = "shot" | "scene" | "episode";
+export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, shot: Shot, scope: PackScope) {
+    const scenes = scope === "episode" ? ep.scenes : [scene];
+    const shotPack = (sc: Scene, s: Shot) => {
+        const refs = s.assetRefs.map((id) => assetById(p, id)).filter(Boolean) as Asset[];
+        return {
+            sceneNo: sc.no, sceneTitle: sc.title, shotNo: s.no, status: STATUS_LABEL[s.status],
+            shotSize: s.shotSize, camera: s.camera, durationSec: s.durationSec,
+            scriptText: s.scriptText, action: s.action, dialogue: s.dialogue,
+            prompts: Object.fromEntries(PROMPT_KINDS.map(({ kind, label }) => {
+                const v = [...s.prompts[kind]].filter((x) => x.status !== "void").at(-1);
+                return [kind, v ? { label, version: v.version, status: STATUS_LABEL[v.status], text: v.text } : { label, version: null, status: "未写", text: "" }];
+            })),
+            assets: refs.map((a) => ({ name: a.name, kind: ASSET_KIND_LABEL[a.kind], status: STATUS_LABEL[a.status],
+                summary: a.summary, lockBlock: a.detail, storageKey: a.source?.storageKey ?? null })),
+            candidates: s.candidates.map((c) => ({ label: c.label, selected: c.selected })),
+        };
+    };
+    const shots = scenes.flatMap((sc) => (scope === "shot" ? [shot] : sc.shots).map((s) => shotPack(sc, s)));
+    const title = scope === "shot" ? `${p.name}-第${ep.no}集-${scene.no}-镜${shot.no}-提示词包`
+        : scope === "scene" ? `${p.name}-第${ep.no}集-${scene.no}-整场提示词包`
+        : `${p.name}-第${ep.no}集-整集提示词包`;
+    const json = { schemaVersion: 1, kind: "everscript-prompt-pack", project: p.name,
+        episode: { no: ep.no, title: ep.title }, scope, exportedAt: now(), shots };
+    const lines = [`# ${title}`, "", `项目：${p.name} · 第 ${ep.no} 集《${ep.title}》 · 共 ${shots.length} 镜`,
+        "用法：把每镜提示词粘到外部平台（即梦/可灵等）生成，引用资产图按清单上传，生成结果回剧本创作镜详情登记候选。", ""];
+    for (const s of shots) {
+        lines.push(`## ${s.sceneNo} ${s.sceneTitle} · 镜 ${s.shotNo}（${s.status}）`,
+            `${s.shotSize} · ${s.camera} · ${s.durationSec} 秒`, "");
+        if (s.scriptText) lines.push(`剧本片段：${s.scriptText}`);
+        if (s.action) lines.push(`动作：${s.action}`);
+        if (s.dialogue) lines.push(`台词：${s.dialogue}`);
+        lines.push("", "### 引用资产与锁定块");
+        if (!s.assets.length) lines.push("- 无引用资产");
+        for (const a of s.assets) {
+            lines.push(`- ${a.kind}「${a.name}」（${a.status}）${a.storageKey ? ` · 正本图 ${a.storageKey}` : ""}`);
+            if (a.summary) lines.push(`  - 概要：${a.summary}`);
+            if (a.lockBlock) lines.push(`  - 锁定块：${a.lockBlock}`);
+        }
+        lines.push("", "### 提示词");
+        for (const { kind, label } of PROMPT_KINDS) {
+            const v = (s.prompts as Record<string, { version: number | null; status: string; text: string }>)[kind];
+            lines.push(`#### ${label}${v.version ? ` v${v.version}（${v.status}）` : "（未写）"}`, v.text || "（未写）", "");
+        }
+    }
+    return { title, md: lines.join("\n"), json: JSON.stringify(json, null, 2), shotCount: shots.length };
+}
