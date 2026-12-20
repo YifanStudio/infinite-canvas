@@ -11,7 +11,7 @@ type Asset, type AssetKind, type PromptKind, type ScriptProject, type Shot, type
 } from "../core/model";
 import { COOPER, PERMISSION_LABEL, contactsSignature, loadContacts, type Contact } from "../core/contacts";
 import { ACTION_LABEL, ACTIONS_PROTOCOL_HINT, actionSummary, parseActions } from "../core/actions";
-import type { PendingAction } from "../core/model";
+import type { PendingAction, PendingDraft } from "../core/model";
 import { SKILL_GROUPS, type SkillItem } from "../core/skills";
 
 export const SCRIPT_DOMAIN = "script";
@@ -99,6 +99,9 @@ const [view, setView] = useState<"overview" | "desk">("overview");
 const [menuOpen, setMenuOpen] = useState(false);
 const [libFilter, setLibFilter] = useState<LibFilter>("all");
 const [newName, setNewName] = useState("");
+const [deleteTarget, setDeleteTarget] = useState<null | { id: string; name: string; locked: boolean }>(null);
+const [deleteNameInput, setDeleteNameInput] = useState("");
+const [deleteLockedOk, setDeleteLockedOk] = useState(false);
 const project = projects.find((x) => x.id === activeId) ?? projects[0];
 const setProject = useCallback((p: ScriptProject) => {
     setProjects((prev) => prev.some((x) => x.id === p.id) ? prev.map((x) => x.id === p.id ? p : x) : [...prev, p]);
@@ -230,6 +233,8 @@ const deleteSession = (id: string) => {
 const [chatInput, setChatInput] = useState("");
 const [toolPanel, setToolPanel] = useState<null | "skills" | "models">(null);
 const [showStarters, setShowStarters] = useState(false);
+useEffect(() => { setShowStarters(false); }, [curSession?.id, chatTarget.id, project.id]);
+useEffect(() => { if (chat.length > 0) setShowStarters(false); }, [chat.length]);
 const [skillCat, setSkillCat] = useState("全部");
 const [skillQuery, setSkillQuery] = useState("");
 const [selSkill, setSelSkill] = useState<(SkillItem & { cat: string }) | null>(null);
@@ -268,23 +273,6 @@ const secHead = (key: string, title: string) => (
 <button className="es-rsec es-sec-head" aria-expanded={!closedSec[key]} onClick={() => toggleSec(key)}>
 <ChevronRight size={12} className={`es-chev${closedSec[key] ? "" : " es-open"}`} />{title}
 </button>);
-const [rightTab, setRightTab] = useState<"detail" | "chat">(() => {
-try { return localStorage.getItem("everscript:right-tab") === "chat"? "chat": "detail";} catch { return "detail";}
-});
-const [seenChat, setSeenChat] = useState<Record<string, number>>({});
-const switchRightTab = (t: "detail" | "chat") => {
-setRightTab(t);
-try { localStorage.setItem("everscript:right-tab", t);} catch { /* 偏好不可写只影响下次 */ }
-};
-useEffect(() => {
-if (rightTab === "chat" && curSession)
-    setSeenChat((prev) => prev[curSession.id] === chat.length ? prev : {...prev, [curSession.id]: chat.length});
-}, [chat, rightTab, curSession]);
-const sessionUnread = (s: ChatSession) => s.messages.length > (seenChat[s.id]?? 0)
-    && s.messages[s.messages.length - 1]?.role !== "user"
-    && !(rightTab === "chat" && curSession?.id === s.id);
-const contactUnread = (c: Contact) => sessions.some((s) => s.contactId === c.id && sessionUnread(s));
-const chatUnread = contacts.some(contactUnread);
 const [rightCollapsed, setRightCollapsed] = useState(() => {
 try { return localStorage.getItem("everscript:right-collapsed") === "1";} catch { return false;}
 });
@@ -292,6 +280,45 @@ const toggleRight = () => setRightCollapsed((v) => {
 try { localStorage.setItem("everscript:right-collapsed", v ? "0" : "1");} catch { /* 同上 */ }
 return !v;
 });
+const [rightTab, setRightTab] = useState<"detail" | "chat">(() => {
+try { return localStorage.getItem("everscript:right-tab") === "chat"? "chat": "detail";} catch { return "detail";}
+});
+const [seenChat, setSeenChat] = useState<Record<string, number>>(() => {
+try { return JSON.parse(localStorage.getItem("everscript:seen-chat") || "{}"); } catch { return {}; }
+});
+const markSeen = (id: string, len: number) => setSeenChat((prev) => {
+    if (prev[id] === len) return prev;
+    const next = { ...prev, [id]: len };
+    try { localStorage.setItem("everscript:seen-chat", JSON.stringify(next)); } catch { /* 偏好 */ }
+    return next;
+});
+const switchRightTab = (t: "detail" | "chat") => {
+setRightTab(t);
+try { localStorage.setItem("everscript:right-tab", t);} catch { /* 偏好不可写只影响下次 */ }
+};
+const seenBaselineRef = useRef(false);
+useEffect(() => {
+    if (!sessionsLoaded || seenBaselineRef.current) return;
+    seenBaselineRef.current = true;
+    setSeenChat((prev) => {
+        const next = { ...prev }; let changed = false;
+        for (const sess of sessions) if (next[sess.id] === undefined) {
+            next[sess.id] = sess.messages.length; changed = true;
+        }
+        if (changed) try { localStorage.setItem("everscript:seen-chat", JSON.stringify(next)); } catch { /* 偏好 */ }
+        return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [sessionsLoaded]);
+useEffect(() => {
+if (rightTab === "chat" && !rightCollapsed && curSession) markSeen(curSession.id, chat.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [chat, rightTab, rightCollapsed, curSession]);
+const sessionUnread = (s: ChatSession) => s.messages.length > (seenChat[s.id]?? 0)
+    && s.messages[s.messages.length - 1]?.role !== "user"
+    && !(rightTab === "chat" && !rightCollapsed && curSession?.id === s.id);
+const contactUnread = (c: Contact) => sessions.some((s) => s.projectId === project.id && s.contactId === c.id && sessionUnread(s));
+const chatUnread = contacts.some(contactUnread);
 // 右栏可拖上限 min(760px, 窗口 50%)，同时保中栏最小可用宽 520px（左栏 252px）。
 const rightMaxWidth = () => Math.max(320,
     Math.min(760, window.innerWidth * 0.5, window.innerWidth - 252 - 520));
@@ -424,7 +451,7 @@ useEffect(() => {
         next.updatedAt = now();
         return next;
     }));
-    setNotice("对话回复带结构化产物，已落待审卡，去制片看板逐项通过或驳回");
+    setNotice("AI 产出已进制片看板「待我审」，点卡批准或驳回");
     // ep/scene 只作落点兜底，不进依赖避免重复触发
     // eslint-disable-next-line react-hooks/exhaustive-deps
 }, [sessions, loaded, sessionsLoaded, contacts]);
@@ -554,6 +581,8 @@ setOnline((prev) => ({...prev, [c.id]: true}));
 // 自动滚动策略：仅当用户已在底部附近、自己刚发消息或刚切会话时才滚到底；
 // 上翻看历史时新回复只亮「回到底部」按钮，轮询刷新不重置滚动位置。
 const nearBottomRef = useRef(true);
+const scrollPosRef = useRef<Record<string, number>>({});
+const curSessionIdRef = useRef(""); curSessionIdRef.current = curSession?.id ?? "";
 const forceScrollRef = useRef(true);
 const prevChatRef = useRef<{ session: string; len: number }>({ session: "", len: 0 });
 const [hasNewBelow, setHasNewBelow] = useState(false);
@@ -563,19 +592,48 @@ const scrollChatBottom = () => {
 };
 const onChatScroll = () => {
     const el = chatLogRef.current; if (!el) return;
+    if (curSessionIdRef.current) scrollPosRef.current[curSessionIdRef.current] = el.scrollTop;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     nearBottomRef.current = near;
-    if (near) setHasNewBelow(false);
+    if (near) {
+        setHasNewBelow(false);
+        const sess = sessionsRef.current.find((x) => x.id === curSessionIdRef.current);
+        if (sess) markSeen(sess.id, sess.messages.length);
+    }
+};
+const restoreChatScroll = (sessionId: string) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        const el = chatLogRef.current; if (!el) return;
+        const saved = scrollPosRef.current[sessionId];
+        if (saved !== undefined) {
+            el.scrollTop = Math.min(saved, Math.max(0, el.scrollHeight - el.clientHeight));
+            nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setHasNewBelow(!nearBottomRef.current);
+        } else scrollChatBottom();
+    }));
 };
 useEffect(() => {
     const prev = prevChatRef.current;
     const sessionChanged = prev.session !== (curSession?.id ?? "");
     const grew = chat.length > prev.len;
     prevChatRef.current = { session: curSession?.id ?? "", len: chat.length };
-    if (sessionChanged || forceScrollRef.current || nearBottomRef.current) {
+    if (sessionChanged) {
+        forceScrollRef.current = false;
+        restoreChatScroll(curSession?.id ?? "");
+    } else if (forceScrollRef.current || nearBottomRef.current) {
         forceScrollRef.current = false; scrollChatBottom();
     } else if (grew) setHasNewBelow(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
 }, [chat, chatTarget.id, curSession?.id]);
+useEffect(() => {
+    if (rightTab !== "chat" || rightCollapsed) return;
+    const sess = curSession;
+    const hadUnread = !!sess && sess.messages.length > (seenChat[sess.id] ?? 0)
+        && sess.messages[sess.messages.length - 1]?.role !== "user";
+    if (hadUnread) requestAnimationFrame(() => requestAnimationFrame(scrollChatBottom));
+    else restoreChatScroll(sess?.id ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [rightTab, rightCollapsed]);
 useEffect(() => {
 void refreshChat();
 const t = setInterval(() => void refreshChat(), 2500);
@@ -590,6 +648,7 @@ return await r.json() as ChatMsg;
 };
 const sendChat = async (override?: string) => {
 const raw = (override ?? chatInput).trim(); if (!raw && !mentions.length) return;
+setShowStarters(false);
 const reviewMention = mentions.find((m) => m.type === "review");
 const reviewIntent = !!ep && (!!reviewMention || /(审一下|审稿|送审|帮我审|看看这集|审这集)/.test(raw));
 const target = reviewMention && reviewMention.id !== "model"
@@ -680,23 +739,19 @@ const generateWithModel = async (forReview = false) => {
             context: contextLabel, ts: Date.now() / 1000 }, prompt);
         appendToSession(session.id, { id: uid(), role: "assistant", text,
             context: `文本模型 ${label}`, ts: Date.now() / 1000 + 0.001 });
-        mutate((p) => { p.pendingDrafts.push({ id: uid(), author: label, createdAt: now(),
-            context: contextLabel, text, state: "pending" }); }, `${label} 出稿转待审对照稿`);
+        if (!parseActions(text).actions.length)
+            mutate((p) => { p.pendingDrafts.push({ id: uid(), author: label, createdAt: now(),
+                context: contextLabel, text, state: "pending" }); }, `${label} 出稿进制片看板待我审`);
         if (forReview && ep) mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id);
             if (e && e.status !== "locked") e.status = "review"; }, `第 ${ep.no} 集对话送文本模型审`);
         setChatInput(""); setMentions([]); setToolPanel(null);
-        setNotice(`已用 ${label} 出稿，进待审对照（署名模型名），在制片看板批准或驳回；定版仍由你拍`);
+        setNotice(`已用 ${label} 出稿，已进制片看板「待我审」（署名模型名），点卡批准或驳回；定版仍由你拍`);
     } catch {
         setNotice("文本模型调用失败：多半是渠道未配置或 Key 无效，去设置 → 渠道检查。没有伪造结果。");
     } finally { setGenerating(false); }
 };
 // 送审改走对话：消息含审稿意图时自动附当前集全文并置待审（见 sendChat），顶栏无送审按钮。
-// 权限落地：写待审/拆镜转写联系人的回复可一键转待审对照稿并署名；只读只展示。任何联系人不能定版。
-const toPendingDraft = (m: ChatMsg) => {
-mutate((p) => { p.pendingDrafts.push({ id: uid(), author: chatTarget.name, createdAt: now(),
-context: contextLabel, text: m.text, state: "pending"}); }, `${chatTarget.name} 回复转待审对照稿`);
-setNotice(`已转待审对照稿（署名 ${chatTarget.name}），在制片看板批准或驳回`);
-};
+// 权限落地：AI 产出带结构化标记自动进制片看板「待我审」，对话里只留一句提示，无转待审按钮；只读只展示。任何 AI 不能定版。
 
 // ---- 镜操作 ----
 const patchShot = (patch: Partial<Shot>, history?: string) => {
@@ -733,7 +788,7 @@ const v = { id: uid(), version: (versions[versions.length - 1]?.version?? 0) + 1
 text: promptDraft.trim(), author: "Liu 手写", status: "draft" as Status, createdAt: now()};
 patchShot({ prompts: {...shot.prompts, [promptKind]: [...versions, v]}},
 `镜 ${shot.no} ${PROMPT_KINDS.find((k) => k.kind === promptKind)?.label}提示词 v${v.version}`);
-setPromptDraft(""); setNotice(`已存为 v${v.version}（草稿，送审后待拍板）`);
+setPromptDraft(""); setNotice(`已存为 v${v.version}（草稿，标待我批准后拍板）`);
 };
 const setPromptStatus = (versionId: string, status: Status) => {
 if (!shot) return;
@@ -952,7 +1007,72 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
         return true;
     });
 
-    const boardCols: { title: string; items: { key: string; title: string; meta: string; go: () => void }[] }[] = [
+
+    const approveDraft = (d: PendingDraft) => {
+        mutate((p) => {
+            const dd = p.pendingDrafts.find((x) => x.id === d.id);
+            if (dd) dd.state = "approved";
+            const a = d.action;
+            if (!a && d.targetShotId && d.promptKind) {
+                for (const { shot: s } of allShots(p)) if (s.id === d.targetShotId) {
+                    const list = s.prompts[d.promptKind];
+                    list.push({ id: uid(), version: (list[list.length - 1]?.version ?? 0) + 1,
+                        text: d.text, author: d.author, status: "review", createdAt: now() });
+                }
+            }
+            if (a?.type === "shots" || a?.type === "script") {
+                const e = p.episodes.find((x) => x.no === a.episodeNo)
+                    ?? p.episodes.find((x) => x.id === d.targetEpId) ?? p.episodes[0];
+                const sc = e?.scenes.find((x) => x.no === a.sceneNo)
+                    ?? e?.scenes.find((x) => x.id === d.targetSceneId) ?? e?.scenes[0];
+                if (e && sc && a.type === "shots") {
+                    for (const item of a.shots) {
+                        const s = newShot(item.no || String(allShots(p).length + 1).padStart(2, "0"));
+                        Object.assign(s, { status: "review" as Status,
+                            shotSize: item.shotSize, camera: item.camera,
+                            durationSec: item.durationSec, action: item.action,
+                            dialogue: item.dialogue,
+                            scriptText: item.scriptText || item.action,
+                            assetRefs: item.assets
+                                .map((name) => p.assets.find((x) => x.name === name)?.id)
+                                .filter((x): x is string => !!x) });
+                        sc.shots.push(s);
+                    }
+                }
+                if (e && sc && a.type === "script") {
+                    sc.script = a.text; sc.status = "review";
+                    sc.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; });
+                }
+            }
+            if (a?.type === "asset") {
+                const exist = p.assets.find((x) => x.name === a.name);
+                if (exist) Object.assign(exist, { kind: a.kind, summary: a.summary,
+                    detail: a.detail, status: "review" as Status, updatedAt: now() });
+                else p.assets.push({ id: uid(), kind: a.kind, name: a.name,
+                    status: "review", summary: a.summary, detail: a.detail, updatedAt: now() });
+            }
+            if (a?.type === "prompt") {
+                const hit = allShots(p).find(({ shot: s }) => s.no === a.shotNo)
+                    ?? allShots(p).find(({ shot: s }) => s.id === d.targetShotId);
+                if (hit) {
+                    const list = hit.shot.prompts[a.kind];
+                    list.push({ id: uid(), version: (list[list.length - 1]?.version ?? 0) + 1,
+                        text: a.text, author: d.author, status: "review", createdAt: now() });
+                }
+            }
+        }, `批准 ${d.author} ${d.action ? ACTION_LABEL[d.action.type] : "待审稿"}`);
+        setNotice(d.action?.type === "shots"
+            ? "已批准，镜卡进分镜页签（待审，定版仍由你拍）"
+            : d.action?.type === "prompt"
+            ? "已批准，提示词进该镜详情四页签（待审，定版仍由你拍）"
+            : "已批准并落正文（待审，定版仍由你拍）");
+    };
+    const rejectDraft = (d: PendingDraft) => mutate((p) => {
+        const dd = p.pendingDrafts.find((x) => x.id === d.id);
+        if (dd) dd.state = "rejected";
+    }, `驳回 ${d.author} 待审稿`);
+
+    const boardCols: { title: string; items: { key: string; title: string; meta: string; go: () => void; draftId?: string }[] }[] = [
         { title: "草稿", items: shotsAll.filter(({ shot: s }) => s.status === "draft").map(({ ep: e, scene: sc, shot: s }) => ({
             key: s.id, title: `镜 ${s.no} ${s.action.slice(0, 18)}`, meta: `第${e.no}集 ${sc.no}`,
             go: () => { selectEpScene(e.id, sc.id); setShotId(s.id); setTab("shots"); } })) },
@@ -964,7 +1084,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 key: a.id, title: `${a.name}定版`, meta: `${ASSET_KIND_LABEL[a.kind]} · 被引用 ${refCount(project, a.id)} 镜`,
                 go: () => { setAssetId(a.id); setTab("assets"); } })),
             ...project.pendingDrafts.filter((d) => d.state === "pending").map((d) => ({
-                key: d.id, title: `${d.author} 待审对照稿`, meta: d.context, go: () => setTab("board") })),
+                key: d.id, draftId: d.id,
+                title: `${d.author} ${d.action ? ACTION_LABEL[d.action.type] : "待审稿"}`,
+                meta: d.context, go: () => setTab("board") })),
         ] },
         { title: "已定版", items: [
             ...shotsAll.filter(({ shot: s }) => s.status === "locked").map(({ ep: e, scene: sc, shot: s }) => ({
@@ -1054,6 +1176,20 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
     const awaiting = chatOnline === true && lastMsg?.role === "user";
     const awaitingLong = awaiting && Date.now() / 1000 - lastMsg.ts > 60;
 
+    const deleteProject = () => {
+        if (!deleteTarget) return;
+        const id = deleteTarget.id;
+        setProjects((prev) => {
+            const rest = prev.filter((x) => x.id !== id);
+            return rest.length ? rest : [createProject("未命名项目")];
+        });
+        setArchived((prev) => { const next = { ...prev }; delete next[id]; return next; });
+        setSessions((prev) => prev.filter((x) => x.projectId !== id));
+        if (activeId === id) setActiveId(null);
+        setDeleteTarget(null); setDeleteNameInput(""); setDeleteLockedOk(false);
+        setNotice(`已删除剧本《${deleteTarget.name}》`);
+    };
+
     if (view === "overview") return (
         <div className="everscript-root">
             <div className="es-overview">
@@ -1091,9 +1227,14 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                     {st.pending ? ` · 待拍板 ${st.pending}` : " · 待拍板：无"}</p>
                                 <div className="es-ov-bar"><i style={{ width: `${st.progress}%` }} /></div>
                                 <div className="es-ov-foot"><span>进度 {st.progress}% · {p.updatedAt.slice(0, 10)} 更新</span>
+                                    <span className="es-ov-acts">
                                     <button onClick={(e) => { e.stopPropagation();
                                         setArchived((prev) => ({ ...prev, [p.id]: !prev[p.id] })); }}>
-                                        {archived[p.id] ? "取消归档" : "归档"}</button></div>
+                                        {archived[p.id] ? "取消归档" : "归档"}</button>
+                                    <button className="es-ov-del" aria-label={`删除剧本《${p.name}》`} title="删除这个剧本项目"
+                                        onClick={(e) => { e.stopPropagation(); setDeleteNameInput(""); setDeleteLockedOk(false);
+                                            setDeleteTarget({ id: p.id, name: p.name, locked: st.status === "locked" }); }}>
+                                        <Trash2 size={13} />删除</button></span></div>
                             </div>
                         </article>); })}
                     <button className="es-ov-new" onClick={createScript}>
@@ -1102,6 +1243,32 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 </div>
                 {!libList.length && <p className="es-empty">这个筛选下还没有剧本。</p>}
             </div>
+            {deleteTarget && (
+                <div className="es-keys-backdrop" onClick={() => setDeleteTarget(null)}>
+                    <div className="es-keys es-confirm" role="alertdialog" aria-label={`删除剧本《${deleteTarget.name}》`}
+                        onClick={(e) => e.stopPropagation()}>
+                        <div className="es-keys-head"><b>删除剧本《{deleteTarget.name}》？</b>
+                            <button onClick={() => setDeleteTarget(null)} aria-label="取消删除"><X size={14} /></button></div>
+                        <p className="es-confirm-body">将删除该剧全部集 / 场 / 镜、资产、提示词与对话记录，不可恢复。归档只是收起，删除是彻底移除。</p>
+                        {deleteTarget.locked && <p className="es-confirm-body">这是已定版项目，删除后定版内容一并消失。</p>}
+                        <label className="es-confirm-locked">输入剧名「{deleteTarget.name}」确认
+                            <input value={deleteNameInput} aria-label="输入剧名确认删除"
+                                onChange={(e) => setDeleteNameInput(e.target.value)} /></label>
+                        {deleteTarget.locked && (
+                            <label className="es-confirm-locked">
+                                <input type="checkbox" checked={deleteLockedOk}
+                                    onChange={(e) => setDeleteLockedOk(e.target.checked)} />
+                                这是已定版项目，我确认删除</label>
+                        )}
+                        <div className="es-row" style={{ justifyContent: "flex-end", marginTop: 12 }}>
+                            <button onClick={() => setDeleteTarget(null)}>取消</button>
+                            <button className="es-danger-btn"
+                                disabled={deleteNameInput.trim() !== deleteTarget.name || (deleteTarget.locked && !deleteLockedOk)}
+                                onClick={deleteProject}><Trash2 size={13} />确认删除</button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {notice && <div className="es-notice">{notice}</div>}
         </div>
     );
@@ -1139,11 +1306,11 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </>}
                             {ep?.status === "review" && <>
                                 <div className="es-menu-sep" />
-                                <button role="menuitem" title="撤回本集送审，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
+                                <button role="menuitem" title="撤回本集审质量，回到草稿（已发出的消息撤不回，意见回来也只作参考）"
                                     onClick={() => { setMenuOpen(false);
                                         mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e) e.status = "draft"; },
-                                            `第 ${ep.no} 集撤回送审`); setNotice(`第 ${ep.no} 集已撤回送审，回到草稿`); }}>
-                                    <Undo2 size={14} />撤回送审</button>
+                                            `第 ${ep.no} 集撤回审质量`); setNotice(`第 ${ep.no} 集已撤回审质量，回到草稿`); }}>
+                                    <Undo2 size={14} />撤回审质量</button>
                             </>}
                         </div>
                     </>}
@@ -1272,7 +1439,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 <section className="es-center">
                     <div className="es-work">
                         {!loaded && <div className="es-empty">加载中…</div>}
-                        {loaded && !ep && <div className="es-empty">还没有集。点左上「加集」，或「载入示例」看《归途》第 1 集示例，或导入 Markdown 大纲。</div>}
+                        {loaded && !ep && (tab === "script" || tab === "shots") && <div className="es-empty">还没有集。点左上「加集」，或「载入示例」看《归途》第 1 集示例，或导入 Markdown 大纲。</div>}
 
                         {tab === "script" && ep && scene && (
                             <div className="es-script">
@@ -1282,17 +1449,13 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                         const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
                                         if (s) s.script = e.target.value;
                                     })} />
-                                <p className="es-note">场状态：{STATUS_LABEL[scene.status]}。剧本改动只标下游镜需复核，不静默覆盖已定版分镜。</p>
+                                <p className="es-note">场状态：{scene.status === "review" ? "待你批准" : STATUS_LABEL[scene.status]}。剧本改动只标下游镜需复核，不静默覆盖已定版分镜。</p>
                                 <div className="es-row">
-                                    {scene.status === "review"
-                                        ? <button onClick={() => mutate((p) => {
+                                    {scene.status === "review" && <button onClick={() => { mutate((p) => {
                                             const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
                                             if (s) s.status = "draft";
-                                        }, `场 ${scene.no} 撤回送审`)}><Undo2 size={13} />撤回送审</button>
-                                        : <button onClick={() => mutate((p) => {
-                                            const s = p.episodes.find((x) => x.id === ep.id)?.scenes.find((x) => x.id === scene.id);
-                                            if (s) { s.status = "review"; s.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; }); }
-                                        }, `场 ${scene.no} 剧本送审`)}>本场送审</button>}
+                                        }, `场 ${scene.no} 撤回待批准`); setNotice(`场 ${scene.no} 已撤回待批准，回到草稿`); }}><Undo2 size={13} />撤回待批准</button>}
+                                    <span className="es-note">改稿在右侧对话栏说，产出进制片看板待你批准；请人审质量用对话里 @ 选审稿对象。</span>
                                 </div>
                             </div>
                         )}
@@ -1393,94 +1556,42 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         )}
 
                         {tab === "board" && (
-                            <>
-                                {project.pendingDrafts.filter((d) => d.state === "pending").map((d) => (
-                                    <div className="es-draft" key={d.id}>
-                                        <div className="es-meta">{d.author} {d.action ? ACTION_LABEL[d.action.type] : "待审对照稿"} · {d.context} · {new Date(d.createdAt).toLocaleString()}</div>
-                                        <div style={{ whiteSpace: "pre-wrap" }}>{d.text}</div>
-                                        <div className="es-row" style={{ marginTop: 8 }}>
-                                            <button className="es-primary" onClick={() => {
-                                                mutate((p) => {
-                                                    const dd = p.pendingDrafts.find((x) => x.id === d.id);
-                                                    if (dd) dd.state = "approved";
-                                                    const a = d.action;
-                                                    if (!a && d.targetShotId && d.promptKind) {
-                                                        for (const { shot: s } of allShots(p)) if (s.id === d.targetShotId) {
-                                                            const list = s.prompts[d.promptKind];
-                                                            list.push({ id: uid(), version: (list[list.length - 1]?.version ?? 0) + 1,
-                                                                text: d.text, author: d.author, status: "review", createdAt: now() });
-                                                        }
-                                                    }
-                                                    if (a?.type === "shots" || a?.type === "script") {
-                                                        const e = p.episodes.find((x) => x.no === a.episodeNo)
-                                                            ?? p.episodes.find((x) => x.id === d.targetEpId) ?? p.episodes[0];
-                                                        const sc = e?.scenes.find((x) => x.no === a.sceneNo)
-                                                            ?? e?.scenes.find((x) => x.id === d.targetSceneId) ?? e?.scenes[0];
-                                                        if (e && sc && a.type === "shots") {
-                                                            for (const item of a.shots) {
-                                                                const s = newShot(item.no
-                                                                    || String(allShots(p).length + 1).padStart(2, "0"));
-                                                                Object.assign(s, { status: "review" as Status,
-                                                                    shotSize: item.shotSize, camera: item.camera,
-                                                                    durationSec: item.durationSec, action: item.action,
-                                                                    dialogue: item.dialogue,
-                                                                    scriptText: item.scriptText || item.action,
-                                                                    assetRefs: item.assets
-                                                                        .map((name) => p.assets.find((x) => x.name === name)?.id)
-                                                                        .filter((x): x is string => !!x) });
-                                                                sc.shots.push(s);
-                                                            }
-                                                        }
-                                                        if (e && sc && a.type === "script") {
-                                                            sc.script = a.text; sc.status = "review";
-                                                            sc.shots.forEach((sh) => { if (sh.status === "locked") sh.needsReview = true; });
-                                                        }
-                                                    }
-                                                    if (a?.type === "asset") {
-                                                        const exist = p.assets.find((x) => x.name === a.name);
-                                                        if (exist) Object.assign(exist, { kind: a.kind, summary: a.summary,
-                                                            detail: a.detail, status: "review" as Status, updatedAt: now() });
-                                                        else p.assets.push({ id: uid(), kind: a.kind, name: a.name,
-                                                            status: "review", summary: a.summary, detail: a.detail,
-                                                            updatedAt: now() });
-                                                    }
-                                                    if (a?.type === "prompt") {
-                                                        const hit = allShots(p).find(({ shot: s }) => s.no === a.shotNo)
-                                                            ?? allShots(p).find(({ shot: s }) => s.id === d.targetShotId);
-                                                        if (hit) {
-                                                            const list = hit.shot.prompts[a.kind];
-                                                            list.push({ id: uid(),
-                                                                version: (list[list.length - 1]?.version ?? 0) + 1,
-                                                                text: a.text, author: d.author, status: "review",
-                                                                createdAt: now() });
-                                                        }
-                                                    }
-                                                }, `批准 ${d.author} ${d.action ? ACTION_LABEL[d.action.type] : "对照稿"}`);
-                                                setNotice(d.action?.type === "shots"
-                                                    ? "已通过，镜卡进分镜（待审，定版仍由你拍）"
-                                                    : "已批准并落正文（待审，定版仍由你拍）");
-                                            }}><Check size={13} />通过并落正文</button>
-                                            <button onClick={() => mutate((p) => {
-                                                const dd = p.pendingDrafts.find((x) => x.id === d.id);
-                                                if (dd) dd.state = "rejected";
-                                            }, `驳回 ${d.author} 对照稿`)}><X size={13} />驳回</button>
-                                        </div>
-                                    </div>
-                                ))}
-                                <div className="es-board">
-                                    {boardCols.map((col) => (
-                                        <div className="es-col" key={col.title}>
-                                            <h4>{col.title} <span style={{ color: "var(--es-weak)" }}>{col.items.length}</span></h4>
-                                            {col.items.length === 0 && <div className="es-empty">空</div>}
-                                            {col.items.map((it) => (
+                            <div className="es-board">
+                                {boardCols.map((col) => (
+                                    <div className="es-col" key={col.title}>
+                                        <h4>{col.title} <span style={{ color: "var(--es-weak)" }}>{col.items.length}</span></h4>
+                                        {col.items.length === 0 && <div className="es-empty">空</div>}
+                                        {col.items.map((it) => {
+                                            const d = it.draftId
+                                                ? project.pendingDrafts.find((x) => x.id === it.draftId && x.state === "pending")
+                                                : undefined;
+                                            if (!d) return (
                                                 <div className="es-bcard" key={it.key} onClick={it.go}>
                                                     {it.title}<div className="es-meta">{it.meta}</div>
                                                 </div>
-                                            ))}
-                                        </div>
-                                    ))}
-                                </div>
-                            </>
+                                            );
+                                            const open = !!expandedMsgs[`draft:${d.id}`];
+                                            return (
+                                                <div className="es-bcard es-draft-card" key={it.key}>
+                                                    <button className="es-draft-head" aria-expanded={open}
+                                                        onClick={() => setExpandedMsgs((prev) =>
+                                                            ({ ...prev, [`draft:${d.id}`]: !prev[`draft:${d.id}`] }))}>
+                                                        <span>{it.title}</span>
+                                                        <span className="es-meta">{it.meta} · {new Date(d.createdAt).toLocaleString()} · {open ? "收起" : "展开看内容"}</span>
+                                                    </button>
+                                                    {open && <div className="es-draft-body">{d.text}</div>}
+                                                    <div className="es-row" style={{ marginTop: 8 }}>
+                                                        <button className="es-primary" onClick={() => approveDraft(d)}>
+                                                            <Check size={13} />批准</button>
+                                                        <button onClick={() => rejectDraft(d)}>
+                                                            <X size={13} />驳回</button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                ))}
+                            </div>
                         )}
                     </div>
                 </section>
@@ -1529,8 +1640,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </div>}
                             <div className="es-actions">
                                 {asset.status === "review"
-                                    ? <button onClick={() => patchAsset({ status: "draft" }, `${asset.name} 撤回送审`)}><Undo2 size={13} />撤回送审</button>
-                                    : <button onClick={() => patchAsset({ status: "review" }, `${asset.name} 送审`)}>送审</button>}
+                                    ? <button onClick={() => { patchAsset({ status: "draft" }, `${asset.name} 撤回待批准`); setNotice(`${asset.name} 已撤回待批准，回到草稿`); }}><Undo2 size={13} />撤回待批准</button>
+                                    : <button onClick={() => { patchAsset({ status: "review" }, `${asset.name} 标待我批准`); setNotice(`${asset.name} 已标待你批准`); }}>标待我批准</button>}
                                 <button className="es-primary" onClick={() => patchAsset({ status: "locked" }, `${asset.name} 定版`)}>
                                     <Lock size={13} />定版并锁</button>
                                 <button onClick={() => patchAsset({ status: "void" }, `${asset.name} 作废`)}>作废</button>
@@ -1634,8 +1745,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <div className="es-ver" key={v.id}>
                                     <span><b>v{v.version}</b> {v.author} · {STATUS_LABEL[v.status]}{v.note ? `（${v.note}）` : ""}</span>
                                     <span className="es-row">
-                                        {v.status === "draft" && <button onClick={() => setPromptStatus(v.id, "review")}>送审</button>}
-                                        {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "draft")}>撤回送审</button>}
+                                        {v.status === "draft" && <button onClick={() => { setPromptStatus(v.id, "review"); setNotice(`提示词 v${v.version} 已标待你批准`); }}>标待我批准</button>}
+                                        {v.status === "review" && <button onClick={() => { setPromptStatus(v.id, "draft"); setNotice(`提示词 v${v.version} 已撤回待批准，回到草稿`); }}>撤回待批准</button>}
                                         {v.status === "review" && <button onClick={() => setPromptStatus(v.id, "locked")}>定版</button>}
                                         {v.status !== "void" && <button onClick={() => setPromptStatus(v.id, "void")}>作废</button>}
                                         <button className="es-del-btn" aria-label={`删除提示词 v${v.version}`}
@@ -1674,8 +1785,8 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         <>
                             <div className="es-actions">
                                 {shot.status === "review"
-                                    ? <button onClick={() => { patchShot({ status: "draft" }, `镜 ${shot.no} 撤回送审`); setNotice(`镜 ${shot.no} 已撤回送审，回到草稿`); }}><Undo2 size={13} />撤回送审</button>
-                                    : <button onClick={() => { patchShot({ status: "review" }, `镜 ${shot.no} 送审`); setNotice(`镜 ${shot.no} 已送审`); }}>送审本镜</button>}
+                                    ? <button onClick={() => { patchShot({ status: "draft" }, `镜 ${shot.no} 撤回待批准`); setNotice(`镜 ${shot.no} 已撤回待批准，回到草稿`); }}><Undo2 size={13} />撤回待批准</button>
+                                    : <button onClick={() => { patchShot({ status: "review" }, `镜 ${shot.no} 标待我批准`); setNotice(`镜 ${shot.no} 已标待你批准`); }}>本镜标待我批准</button>}
                                 <button className="es-primary" onClick={() => {
                                     const miss = unfinalizedRefs(project, shot);
                                     if (miss.length) { setNotice(`审阅门拦下：${miss.map((a) => a.name).join("、")}未定版，先定版资产再定版本镜`); return; }
@@ -1773,8 +1884,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         <div className="es-conn-line"><span className={`es-dot${chatOnline ? "" : " es-off"}`} />
                             {chatTarget.name} {chatOnline === null ? "连接中…" : chatOnline ? "已连接" : "未连接"}
                             {chatTarget.role ? ` · ${chatTarget.role}` : ""} · 权限：{PERMISSION_LABEL[chatTarget.permission]}
-                            {chatTarget.permission === "split" && "（本批只标记，不自动落镜）"}
-                            {chatTarget.permission === "read" && "（回复只展示）"} · 通讯录配置在设置 → Agent配置 · 文本模型在下方「模型」面板选，出稿进待审</div>
+                            {chatTarget.permission === "read" && "（回复只展示）"}</div>
                     </div>
                     {chatOnline === false && (
                         <p className="es-offline">{chatTarget.builtin
@@ -1784,7 +1894,9 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     <div className="es-chat-log-wrap">
                     <div className="es-chat-log" ref={chatLogRef} onScroll={onChatScroll}>
                         {(chat.length === 0 || showStarters) && <div className="es-starters">
-                            <h3>和 {chatTarget.name} 聊聊创作想法</h3>
+                            <h3>和 {chatTarget.name} 聊聊创作想法
+                                {chat.length > 0 && <button className="es-starters-close" aria-label="收起起点卡"
+                                    onClick={() => setShowStarters(false)}><X size={13} /></button>}</h3>
                             <p>自动带当前集 / 场 / 镜上下文 · 产物只进待审，定版由你拍</p>
                             {STARTERS.map((st) => (
                                 <button key={st.title} className="es-starter" onClick={() => void sendChat(st.prompt)}>
@@ -1797,8 +1909,6 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             const showCtx = m.role === "user" && m.context &&
                                 !(prev?.role === "user" && prev.context === m.context);
                             const showName = m.role !== "user" && prev?.role === "user";
-                            const converted = m.role !== "user" && project.pendingDrafts.some(
-                                (d) => d.author === chatTarget.name && d.text === m.text && d.state === "pending");
                             const parsed = m.role !== "user" ? parseActions(m.text) : null;
                             const userSplit = m.role === "user" ? splitUserText(m) : null;
                             const display = parsed?.cleanText ?? userSplit?.main
@@ -1828,19 +1938,13 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                         </div>
                                     )}
                                     {parsed && parsed.actions.length > 0 && (
-                                        <div className="es-action-note">
-                                            已落待审卡：{parsed.actions.map((a) => ACTION_LABEL[a.type]).join("、")}
-                                            ，去制片看板逐项通过或驳回</div>
+                                        <button className="es-action-note" onClick={() => setTab("board")}>
+                                            已进制片看板「待我审」：{parsed.actions.map((a) => ACTION_LABEL[a.type]).join("、")}
+                                            ，点卡批准或驳回</button>
                                     )}
                                     {parsed && parsed.errors.length > 0 && (
                                         <div className="es-action-err">
                                             结构化产物解析失败（{parsed.errors.join("；")}），消息原文保留，未落待审卡</div>
-                                    )}
-                                    {m.role !== "user" && chatTarget.permission !== "read" && (
-                                        <button className="es-msg-act" disabled={converted}
-                                            title="把这条回复转成待审对照稿（署名该联系人），在制片看板批准或驳回；不直接落正文"
-                                            onClick={() => toPendingDraft(m)}>
-                                            {converted ? "已转待审" : "转待审对照稿"}</button>
                                     )}
                                 </div>
                             );

@@ -171,3 +171,14 @@
 .evercut-menu button:focus-visible{outline:2px solid var(--evercut-gold);outline-offset:-2px}
 .evercut-menu-sep{height:1px;background:var(--evercut-border);margin:6px 4px}
 @media (prefers-reduced-motion:reduce){.evercut-menu{animation:none}}
+
+/* 1.4.3 总览工程删除 */
+.evercut-ov-foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.evercut-ov-del{display:inline-flex;align-items:center;gap:4px}
+.evercut-modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;z-index:40}
+.evercut-modal{background:var(--evercut-card);border:1px solid var(--evercut-border);border-radius:14px;padding:18px;width:min(440px,92vw);font-size:13px;line-height:1.65}
+.evercut-modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.evercut-modal label{display:flex;align-items:center;gap:8px;margin-top:10px}
+.evercut-modal-acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.evercut-danger{color:#E07A63}
+.evercut-danger:disabled{opacity:.45}

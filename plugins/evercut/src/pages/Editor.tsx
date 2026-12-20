@@ -132,6 +132,8 @@ function Editor({ ctx }: PluginPageProps) {
     const [view, setView] = useState<"overview" | "editor">("overview");
     const [menuOpen, setMenuOpen] = useState(false);
     const [newName, setNewName] = useState("");
+    const [deleteTarget, setDeleteTarget] = useState<null | { id: string; name: string }>(null);
+    const [deleteNameInput, setDeleteNameInput] = useState("");
     const project = projects.find((x) => x.id === activeId) ?? projects[0];
     const setProject = useCallback((p: Project) => {
         setProjects((prev) => prev.some((x) => x.id === p.id) ? prev.map((x) => x.id === p.id ? p : x) : [...prev, p]);
@@ -955,6 +957,17 @@ function Editor({ ctx }: PluginPageProps) {
         const p = createProject(newName.trim() || "未命名工程");
         setProjects((prev) => [...prev, p]); setNewName(""); openCutProject(p);
     };
+    const deleteCutProject = () => {
+        if (!deleteTarget) return;
+        const id = deleteTarget.id;
+        setProjects((prev) => {
+            const rest = prev.filter((x) => x.id !== id);
+            return rest.length ? rest : [createProject("未命名工程")];
+        });
+        if (activeId === id) setActiveId(null);
+        setDeleteTarget(null); setDeleteNameInput("");
+        setNotice(`已删除工程《${deleteTarget.name}》`);
+    };
     if (view === "overview") return (
         <div className="evercut-root">
             <input ref={projectInputRef} className="evercut-hidden-input" type="file" accept=".evercut,.json,application/json"
@@ -996,7 +1009,11 @@ function Editor({ ctx }: PluginPageProps) {
                                 </div>
                                 <p>时长 {dur.toFixed(1)} 秒 · 片段 {p.clips.length} · 素材 {p.assets.length}
                                     {p.storyboard?.length ? ` · 分镜 ${p.storyboard.length} 镜` : ""}</p>
-                                <div className="evercut-ov-foot"><span>{p.updatedAt.slice(0, 10)} 更新</span></div>
+                                <div className="evercut-ov-foot"><span>{p.updatedAt.slice(0, 10)} 更新</span>
+                                    <button className="evercut-ov-del" aria-label={`删除工程《${p.name}》`} title="删除这个剪辑工程"
+                                        onClick={(e) => { e.stopPropagation(); setDeleteNameInput("");
+                                            setDeleteTarget({ id: p.id, name: p.name }); }}>
+                                        <Trash2 size={13} />删除</button></div>
                             </div>
                         </article>); })}
                     <button className="evercut-ov-new" onClick={createCutProject}>
@@ -1004,6 +1021,25 @@ function Editor({ ctx }: PluginPageProps) {
                     </button>
                 </div>
             </div>
+            {deleteTarget && (
+                <div className="evercut-modal-backdrop" onClick={() => setDeleteTarget(null)}>
+                    <div className="evercut-modal" role="alertdialog" aria-label={`删除工程《${deleteTarget.name}》`}
+                        onClick={(e) => e.stopPropagation()}>
+                        <div className="evercut-modal-head"><b>删除工程《{deleteTarget.name}》？</b>
+                            <button onClick={() => setDeleteTarget(null)} aria-label="取消删除"><X size={14} /></button></div>
+                        <p>将删除该工程的时间线、片段、素材引用与分镜对照，不可恢复。素材原文件不在工程内，不受影响。</p>
+                        <label>输入工程名「{deleteTarget.name}」确认
+                            <input value={deleteNameInput} aria-label="输入工程名确认删除"
+                                onChange={(e) => setDeleteNameInput(e.target.value)} /></label>
+                        <div className="evercut-modal-acts">
+                            <button onClick={() => setDeleteTarget(null)}>取消</button>
+                            <button className="evercut-danger"
+                                disabled={deleteNameInput.trim() !== deleteTarget.name}
+                                onClick={deleteCutProject}><Trash2 size={13} />确认删除</button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {notice && <div className="evercut-notice">{notice}</div>}
         </div>
     );
