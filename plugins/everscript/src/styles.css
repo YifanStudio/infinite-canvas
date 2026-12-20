@@ -321,7 +321,8 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-contact-name{font-weight:600;display:inline-flex;align-items:center;gap:6px}
 .es-contact-meta{flex-basis:100%;font-size:11px;color:var(--es-weak);white-space:normal;line-height:1.5}
 .es-contact-form{border:1px solid var(--es-border);border-radius:8px;padding:10px;margin-top:6px;background:var(--es-card2)}
-.es-msg-act{font-size:11px;padding:2px 9px;border-radius:999px;color:var(--es-muted)}
+.es-msg-act{font-size:11px;padding:2px 9px;border-radius:999px;color:var(--es-muted);opacity:0;pointer-events:none;transition:opacity 140ms ease}
+.es-msg-row:hover .es-msg-act,.es-msg-row:focus-within .es-msg-act{opacity:1;pointer-events:auto}
 .es-msg-act:hover:not(:disabled){color:var(--es-gold);border-color:rgba(232,163,61,.55)}
 
 /* 1.1.0 主题跟随宿主：宿主在 <html> 切 .dark 类（深/浅手动切换，实时生效不需刷新）。
@@ -505,6 +506,12 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-action-note{font-size:11.5px;color:var(--es-gold);padding:0 4px}
 .es-action-err{font-size:11.5px;color:var(--es-red);padding:0 4px;max-width:85%}
 .es-msg-fold:focus-visible{outline:2px solid var(--es-gold);outline-offset:2px}
+/* 附带上下文折叠摘要：气泡只显示原话，全文点开看 */
+.es-attached{max-width:85%;align-self:flex-end;text-align:right}
+.everscript-root .es-attached-btn{padding:2px 4px;font-size:11px;color:var(--es-weak);background:transparent;border:none;cursor:pointer}
+.everscript-root .es-attached-btn:hover{color:var(--es-gold)}
+.es-attached-btn:focus-visible{outline:2px solid var(--es-gold);outline-offset:2px}
+.es-attached-body{margin-top:4px;padding:8px 10px;border:1px solid var(--es-soft);border-radius:10px;background:var(--es-card);color:var(--es-weak);font-size:11.5px;line-height:1.6;text-align:left;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow-y:auto}
 
 /* @ 选择器 + 提及芯片 + 快捷键说明 */
 .es-chat-in{position:relative}

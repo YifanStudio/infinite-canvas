@@ -35,7 +35,30 @@ type AssetSort = "refs" | "status" | "recent";
 const ASSET_SORT_LABEL: Record<AssetSort, string> = { refs: "常用", status: "状态", recent: "最近修改" };
 const STATUS_RANK: Record<Status, number> = { review: 0, draft: 1, locked: 2, void: 3 };
 interface ChatMsg { id: string; role: string; text: string; context?: string; ts: number; handled?: boolean;
-    session?: string; project?: string; reply_to?: string}
+    session?: string; project?: string; reply_to?: string;
+    display?: string; attached?: string; attachedLabel?: string}
+// 用户气泡只显示原话：技能/引用/多选/审稿全文等附带上下文折叠为小字摘要，
+// 发送给对话对象的完整文本不变。老消息无 display 字段时按标记拆分。
+const splitUserText = (m: ChatMsg): { main: string; attached: string; label: string } => {
+    if (m.display !== undefined) return { main: m.display, attached: m.attached ?? "", label: m.attachedLabel ?? "" };
+    let body = m.text; const parts: string[] = []; const labels: string[] = [];
+    const skill = body.match(/^【技能：([^】]*)】[^\n]*\n/);
+    if (skill) { parts.push(skill[0].trim()); labels.push(`技能 ${skill[1].split("（")[0]}`); body = body.slice(skill[0].length); }
+    const marks = ["\n\n【引用】", "\n\n【多选上下文", "\n\n【审稿】", "\n\n【写回协议】"];
+    const cut = marks.map((mk) => body.indexOf(mk)).filter((i) => i >= 0).sort((a, b) => a - b)[0];
+    const main = (cut === undefined ? body : body.slice(0, cut)).trim();
+    const rest = cut === undefined ? "" : body.slice(cut).trim();
+    if (rest) {
+        parts.push(rest);
+        if (rest.includes("【多选上下文")) {
+            const heads = [...rest.matchAll(/^\d+\.\s*(.+)$/gm)].map((x) => x[1].replace(/^【|】$/g, "").slice(0, 24));
+            if (heads.length) labels.push(heads.join(" · "));
+        }
+        if (rest.includes("【审稿】")) labels.push("审稿全文");
+        const ref = rest.match(/【引用】([^（\n]*)/); if (ref) labels.push(ref[1].trim());
+    }
+    return { main: main || m.text, attached: parts.join("\n\n"), label: labels.join(" · ") };
+};
 // 多会话：按「剧本项目 × 对话对象」隔离，插件本地存档；队列消息带 session/project
 // 标识（向后兼容的附加字段），回复按 reply_to 落回原会话，不串话。
 interface ChatSession { id: string; projectId: string; contactId: string; title: string;
@@ -606,7 +629,16 @@ if (target.id !== chatTarget.id) selectContact(target.id);
 forceScrollRef.current = true;
 try {
 const row = await postQueue(target, text, contextLabel, session.id, project.id);
-appendToSession(session.id, { ...row, session: session.id, project: project.id }, raw);
+const attachedParts = [selSkill ? `【技能：${selSkill.name}（${selSkill.cat}）】${selSkill.desc}` : "",
+    refText.trim(), multiText.trim(), reviewBody.trim(),
+    wantsAction ? ACTIONS_PROTOCOL_HINT : ""].filter(Boolean);
+const attachedLabel = [multiSel.length ? multiSel.map((m) => m.label).join(" · ") : "",
+    reviewIntent && ep ? `第 ${ep.no} 集审稿全文` : "",
+    refMentions.length ? refMentions.map((m) => m.label).join("、") : "",
+    selSkill ? `技能 ${selSkill.name}` : ""].filter(Boolean).join(" · ");
+appendToSession(session.id, { ...row, session: session.id, project: project.id,
+    display: raw || mentions.map((m) => m.label).join(" "),
+    attached: attachedParts.join("\n\n"), attachedLabel }, raw);
 if (reviewIntent && ep) mutate((p) => { const e = p.episodes.find((x) => x.id === ep.id); if (e && e.status !== "locked") e.status = "review"; },
     `第 ${ep.no} 集对话送 ${target.name} 审`);
 if (!override) { setChatInput(""); setMentions([]); }
@@ -1768,8 +1800,10 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             const converted = m.role !== "user" && project.pendingDrafts.some(
                                 (d) => d.author === chatTarget.name && d.text === m.text && d.state === "pending");
                             const parsed = m.role !== "user" ? parseActions(m.text) : null;
-                            const display = parsed?.cleanText
+                            const userSplit = m.role === "user" ? splitUserText(m) : null;
+                            const display = parsed?.cleanText ?? userSplit?.main
                                 ?? m.text.split("\n\n【写回协议】")[0];
+                            const ctxExpanded = !!expandedMsgs[`${m.id}:ctx`];
                             const longMsg = display.length > 600 || display.split("\n").length > 12;
                             const expanded = !!expandedMsgs[m.id];
                             const shown = longMsg && !expanded
@@ -1784,6 +1818,15 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                                 ({ ...prev, [m.id]: !prev[m.id] }))}>
                                             {expanded ? "收起" : "展开全文"}</button>}
                                     </div>
+                                    {userSplit?.attached && (
+                                        <div className="es-attached">
+                                            <button className="es-attached-btn" aria-expanded={ctxExpanded}
+                                                onClick={() => setExpandedMsgs((prev) =>
+                                                    ({ ...prev, [`${m.id}:ctx`]: !prev[`${m.id}:ctx`] }))}>
+                                                已带上下文{userSplit.label ? `：${userSplit.label}` : ""} · {ctxExpanded ? "收起" : "展开"}</button>
+                                            {ctxExpanded && <div className="es-attached-body">{userSplit.attached}</div>}
+                                        </div>
+                                    )}
                                     {parsed && parsed.actions.length > 0 && (
                                         <div className="es-action-note">
                                             已落待审卡：{parsed.actions.map((a) => ACTION_LABEL[a.type]).join("、")}
@@ -1887,14 +1930,13 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <div className="es-at-foot">上下选 · 回车确认 · Esc 关闭 · 可多选</div>
                             </div>
                         )}
-                        <span className="es-ctx-chip">{multiSel.length
-                            ? <>已选顺序：{multiSel.map((m) => m.label).join(" → ")}
+                        {(multiSel.length > 0 || selSkill || modelSel.text) && <span className="es-ctx-chip">
+                            {multiSel.length > 0 && <>已选顺序：{multiSel.map((m) => m.label).join(" → ")}
                                 <button className="es-chip-x" aria-label="清空多选"
-                                    onClick={() => setMultiSel([])}><X size={11} /></button></>
-                            : <>当前上下文：{contextLabel}</>}
-                            {selSkill && <> · 技能：{selSkill.name}
+                                    onClick={() => setMultiSel([])}><X size={11} /></button></>}
+                            {selSkill && <>{multiSel.length > 0 ? " · " : ""}技能：{selSkill.name}
                                 <button className="es-chip-x" aria-label="取消技能" onClick={() => setSelSkill(null)}><X size={11} /></button></>}
-                            {modelSel.text && <> · 文本模型已选</>}</span>
+                            {modelSel.text && <>{multiSel.length > 0 || selSkill ? " · " : ""}文本模型已选</>}</span>}
                         {mentions.length > 0 && <span className="es-mentions">
                             {mentions.map((m) => (
                                 <span key={`${m.type}-${m.id}`} className="es-mention-chip">{m.label}
@@ -1917,7 +1959,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                         </div>
                         <div className="es-input-row">
                             <textarea value={chatInput} rows={2} aria-label={`跟 ${chatTarget.name} 说`}
-                                placeholder={`跟 ${chatTarget.name} 说…（@ 选审稿/技能/引用 · / 技能 · Enter 发送 Shift+Enter 换行）`}
+                                placeholder={`跟 ${chatTarget.name} 说…（自动带当前上下文 · @ 选审稿/技能/引用 · / 技能 · Enter 发送 Shift+Enter 换行）`}
                                 onChange={(e) => onChatInputChange(e.target.value)}
                                 onKeyDown={(e) => {
                                     if (e.nativeEvent.isComposing) return;
