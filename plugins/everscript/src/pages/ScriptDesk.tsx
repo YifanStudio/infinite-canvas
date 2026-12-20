@@ -346,6 +346,14 @@ window.addEventListener("pointermove", move); window.addEventListener("pointerup
 };
 const [candLabel, setCandLabel] = useState("");
 const [packScope, setPackScope] = useState<PackScope>("shot");
+const [packModal, setPackModal] = useState<PackScope | null>(null);
+const [packFormat, setPackFormat] = useState<"md" | "json">("md");
+const [packLock, setPackLock] = useState(true);
+const [packAssets, setPackAssets] = useState(true);
+const [candPlatform, setCandPlatform] = useState("即梦");
+const [candLink, setCandLink] = useState("");
+const [candNote, setCandNote] = useState("");
+const [candSelectNow, setCandSelectNow] = useState(false);
 const importRef = useRef<HTMLInputElement>(null);
 const chatLogRef = useRef<HTMLDivElement>(null);
 const projectDataOk = useRef<boolean | null>(null);
@@ -797,9 +805,9 @@ const list = shot.prompts[promptKind].map((v) => v.id === versionId? {...v, stat
 patchShot({ prompts: {...shot.prompts, [promptKind]: list}},
 `镜 ${shot.no} 提示词${STATUS_LABEL[status]}`);
 };
-const exportPack = async (mode: "copy" | "md" | "json") => {
+const exportPack = async (mode: "copy" | "md" | "json", scope: PackScope = packScope) => {
 if (!shot || !scene || !ep) return;
-const pack = buildPromptPack(project, ep, scene, shot, packScope);
+const pack = buildPromptPack(project, ep, scene, shot, scope, { includeLock: packLock, includeAssets: packAssets });
 if (mode === "copy") {
 try { await navigator.clipboard.writeText(pack.md); setNotice(`提示词包已复制（${pack.shotCount} 镜），去外部平台生成后回本镜登记候选`); }
 catch { setNotice("复制失败，浏览器没给剪贴板权限，可改下载 MD"); }
@@ -1324,6 +1332,15 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) void onImportFile(f); e.target.value = ""; }} />
             </header>
 
+            <div className="es-flow" aria-label="制作流程">
+                {["剧本", "分镜", "提示词", "导出生成", "回填入选", "送剪辑"].map((label, i) => {
+                    const cur = tab === "script" ? 0 : tab === "shots" ? 1 : tab === "assets" ? 2 : 2;
+                    return <span key={label} className={`es-flow-step${i === cur ? " es-cur" : i < cur ? " es-done" : ""}`}>
+                        <i>{i < cur ? "✓" : i + 1}</i>{label}</span>;
+                })}
+                {pendingCount > 0 && <span className="es-flow-pending">待你批准 {pendingCount}</span>}
+            </div>
+
             <div className="es-tabbar">
                 <nav className="es-tabs" role="tablist" aria-label="剧本创作页签">
                     {([["script", "剧本"], ["shots", "分镜"], ["assets", "资产"], ["board", "制片看板"]] as [Tab, string][]).map(([t, label]) => (
@@ -1457,8 +1474,15 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </div>
                         )}
 
-                        {tab === "shots" && scene && (
-                            scene.shots.length === 0
+                        {tab === "shots" && scene && ep && <>
+                            <div className="es-scene-head">
+                                <b>{scene.no} {scene.title}</b>
+                                <span className="es-chip">本场 {scene.shots.length} 镜 · 约 {scene.shots.reduce((n, x) => n + x.durationSec, 0)} 秒</span>
+                                <span style={{ flex: 1 }} />
+                                <button onClick={() => { setPackScope("episode"); setPackModal("episode"); }}>导出整集</button>
+                                <button className="es-primary" onClick={() => { setPackScope("scene"); setPackModal("scene"); }}>导出本场提示词包</button>
+                            </div>
+                            {scene.shots.length === 0
                                 ? <div className="es-empty">这一场还没有镜。点右上「加镜」手工拆，或在右侧对话栏让 Cooper 拆（结果先进待审）。</div>
                                 : scene.shots.map((s) => {
                                     const miss = unfinalizedRefs(project, s);
@@ -1502,15 +1526,21 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                                     {miss.length > 0 && <span className="es-chip es-miss">审阅门：{miss.map((a) => a.name).join("、")}未定版，下游不可定版</span>}
                                                 </div>
                                             </div>
-                                            <div className="es-shot-side">
-                                                <div className="es-srow"><span>首帧</span><b>{sel ? "已入选" : "未生成"}</b></div>
-                                                <div className="es-srow"><span>生成候选</span><b>{s.candidates.length}</b></div>
-                                                <div className="es-srow"><span>送剪辑</span><b>{s.sentToEdit ? "已送" : "未送"}</b></div>
+                                            <div className="es-shot-side" onClick={(ev) => ev.stopPropagation()}>
+                                                <div className={`es-shot-state${miss.length ? " es-warn-t" : sel ? " es-ok-t" : ""}`}>
+                                                    {miss.length ? "引用未定版资产" : sel ? "已入选" : s.candidates.length ? `候选 ${s.candidates.length} · 未入选` : "待导出生成"}</div>
+                                                <button disabled={miss.length > 0} title={miss.length ? `先定版：${miss.map((a) => a.name).join("、")}` : "预览并导出本镜提示词包"}
+                                                    onClick={() => { selectShot(s.id); setPackScope("shot"); setPackModal("shot"); }}>导出本镜包</button>
+                                                {miss.length > 0
+                                                    ? <button onClick={() => { setAssetId(miss[0].id); setTab("assets"); }}>去资产定版</button>
+                                                    : <button onClick={() => { selectShot(s.id); setRightTab("detail");
+                                                        setClosedSec((c) => ({ ...c, "shot-cands": false }));
+                                                        setTimeout(() => document.getElementById("es-cands")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); }}>回填候选</button>}
                                             </div>
                                         </article>
                                     );
-                                })
-                        )}
+                                })}
+                        </>}
 
                         {tab === "assets" && (
                             project.assets.length === 0
@@ -1693,7 +1723,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <select value={packScope} aria-label="导出范围" onChange={(e) => setPackScope(e.target.value as PackScope)}>
                                     <option value="shot">单镜</option><option value="scene">整场</option><option value="episode">整集</option>
                                 </select>
-                                <button onClick={() => void exportPack("copy")}><Copy size={13} />复制</button>
+                                <button className="es-primary" onClick={() => setPackModal(packScope)}>预览导出包</button>
                                 <button onClick={() => void exportPack("md")}><Download size={13} />MD</button>
                                 <button onClick={() => void exportPack("json")}><Download size={13} />JSON</button>
                                 <button className="es-primary" onClick={() => { setClosedSec((c) => ({ ...c, "shot-cands": false }));
@@ -1773,20 +1803,48 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </>}
                             <div id="es-cands">{secHead("shot-cands", "生成结果回填登记（外部平台生成后登记候选，★ 为入选）")}</div>
                             {!closedSec["shot-cands"] && <>
+                            <div className="es-cand-grid">
                             {shot.candidates.map((c) => (
-                                <div className="es-ver" key={c.id}>
-                                    <span>{c.selected ? "★ " : ""}{c.label}{c.note ? ` · ${c.note}` : ""}</span>
-                                    {!c.selected && <button onClick={() => patchShot({
-                                        candidates: shot.candidates.map((x) => ({ ...x, selected: x.id === c.id })) })}>设为入选</button>}
-                                </div>
+                                <article key={c.id} className={`es-cand-card${c.selected ? " es-sel" : ""}`}>
+                                    <div className="es-cand-thumb">{c.selected ? "已入选" : "候选"}</div>
+                                    <b>{c.label}</b>
+                                    <span>{c.platform ?? "手动登记"} · {new Date(c.createdAt).toLocaleString()}</span>
+                                    {c.note && <span>{c.note}</span>}
+                                    {c.link && <span className="es-cand-link">{c.link}</span>}
+                                    <div className="es-row">
+                                        {c.selected
+                                            ? <button onClick={() => patchShot({ candidates: shot.candidates.map((x) => ({ ...x, selected: false })) })}>取消入选</button>
+                                            : <button onClick={() => { patchShot({ candidates: shot.candidates.map((x) => ({ ...x, selected: x.id === c.id })) });
+                                                setNotice(`镜 ${shot.no} 入选候选：${c.label}`); }}>标入选</button>}
+                                    </div>
+                                </article>
                             ))}
-                            <div className="es-row" style={{ marginTop: 6 }}>
-                                <input value={candLabel} placeholder="候选名，如 即梦首帧 2 / 可灵视频 1" onChange={(e) => setCandLabel(e.target.value)} />
-                                <button disabled={!candLabel.trim()} onClick={() => {
-                                    patchShot({ candidates: [...shot.candidates,
-                                        { id: uid(), label: candLabel.trim(), selected: shot.candidates.length === 0, createdAt: now() }] });
-                                    setCandLabel("");
-                                }}>登记回填</button>
+                            {shot.candidates.length === 0 && <p className="es-note">还没有候选。导出提示词包去即梦/可灵生成后，在下面登记。</p>}
+                            </div>
+                            <div className="es-cand-form">
+                                <b>登记新候选</b>
+                                <label>生成平台<select value={candPlatform} onChange={(e) => setCandPlatform(e.target.value)}>
+                                    <option>即梦</option><option>可灵</option><option>其他</option></select></label>
+                                <label>候选名<input value={candLabel} placeholder="如 候选 A / 首帧 2" onChange={(e) => setCandLabel(e.target.value)} /></label>
+                                <label>文件或链接<input value={candLink} placeholder="粘贴链接或文件名" onChange={(e) => setCandLink(e.target.value)} /></label>
+                                <label>备注（脸/动作/声音）<textarea rows={2} value={candNote} placeholder="例：脸稳，敲击三下节奏对" onChange={(e) => setCandNote(e.target.value)} /></label>
+                                <label className="es-check"><input type="checkbox" checked={candSelectNow} onChange={(e) => setCandSelectNow(e.target.checked)} />登记后直接标为入选</label>
+                                <button className="es-primary" disabled={!candLabel.trim()} onClick={() => {
+                                    const sel = candSelectNow || shot.candidates.length === 0;
+                                    patchShot({ candidates: [...shot.candidates.map((x) => sel ? { ...x, selected: false } : x),
+                                        { id: uid(), label: candLabel.trim(), platform: candPlatform, link: candLink.trim() || undefined,
+                                          note: candNote.trim() || undefined, selected: sel, createdAt: now() }] });
+                                    setCandLabel(""); setCandLink(""); setCandNote(""); setCandSelectNow(false);
+                                    setNotice(`镜 ${shot.no} 已登记候选${sel ? "并标入选" : ""}`);
+                                }}>登记候选</button>
+                                <span className="es-note">候选只登记不覆盖正本；定版仍由你拍。</span>
+                            </div>
+                            <div className="es-row" style={{ marginTop: 8 }}>
+                                <span className="es-note">{shot.candidates.some((c) => c.selected) ? "已入选，可送剪辑" : "标入选后可送剪辑"}</span>
+                                <button className="es-primary" disabled={!shot.candidates.some((c) => c.selected) && !shot.sentToEdit}
+                                    onClick={() => { patchShot({ sentToEdit: !shot.sentToEdit }, `镜 ${shot.no} ${shot.sentToEdit ? "撤回送剪" : "送剪辑工作室"}`);
+                                        setNotice(shot.sentToEdit ? `镜 ${shot.no} 已撤回送剪` : `镜 ${shot.no} 已标记送剪辑工作室（带镜号/时长/入选候选）`); }}>
+                                    {shot.sentToEdit ? "撤回送剪" : "送剪辑工作室"}</button>
                             </div>
                             </>}
                         </>
@@ -2098,6 +2156,60 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                 </>}
             </aside>
             </div>
+            {packModal && shot && scene && ep && (() => {
+                const pack = buildPromptPack(project, ep, scene, shot, packModal, { includeLock: packLock, includeAssets: packAssets });
+                const copyText = async (text: string, what: string) => {
+                    try { await navigator.clipboard.writeText(text); setNotice(`已复制${what}`); }
+                    catch { setNotice("复制失败，浏览器没给剪贴板权限"); } };
+                return (
+                <div className="es-keys-backdrop" onClick={() => setPackModal(null)}>
+                    <div className="es-keys es-pack-modal" role="dialog" aria-label="导出提示词包预览" onClick={(e) => e.stopPropagation()}>
+                        <h3>导出提示词包 · {packModal === "shot" ? `镜 ${shot.no}` : packModal === "scene" ? `整场 ${scene.no}` : `整集 第 ${ep.no} 集`}</h3>
+                        <p className="es-note">{scene.no} {scene.title} · 共 {pack.shotCount} 镜。包内含锁定块与引用资产，生成时一并带上。</p>
+                        <div className="es-row">
+                            {([["shot", "单镜"], ["scene", `整场 ${scene.shots.length} 镜`], ["episode", `整集 ${ep.scenes.reduce((n, x) => n + x.shots.length, 0)} 镜`]] as [PackScope, string][]).map(([sc, label]) => (
+                                <button key={sc} className={packModal === sc ? "es-primary" : ""} aria-pressed={packModal === sc}
+                                    onClick={() => { setPackModal(sc); setPackScope(sc); }}>{label}</button>))}
+                            <span style={{ flex: 1 }} />
+                            {(["md", "json"] as const).map((f) => (
+                                <button key={f} className={packFormat === f ? "es-primary" : ""} aria-pressed={packFormat === f}
+                                    onClick={() => setPackFormat(f)}>{f === "md" ? "Markdown" : "JSON"}</button>))}
+                        </div>
+                        <div className="es-pack-body">
+                        {pack.shots.map((sh) => (
+                            <section key={`${sh.sceneNo}-${sh.shotNo}`} className="es-pack-shot">
+                                <b>{sh.sceneNo} · 镜 {sh.shotNo}</b>
+                                {PROMPT_KINDS.map(({ kind, label }) => {
+                                    const v = (sh.prompts as Record<string, { version: number | null; status: string; text: string }>)[kind];
+                                    return <div key={kind} className="es-pack-sec">
+                                        <div className="es-row"><span>{label}提示词{v.version ? ` v${v.version}（${v.status}）` : "（未写）"}</span>
+                                            <span style={{ flex: 1 }} />
+                                            <button disabled={!v.text} onClick={() => void copyText(v.text, `${label}提示词`)}>复制本段</button></div>
+                                        <p>{v.text || "（未写）"}</p>
+                                    </div>;
+                                })}
+                                {packAssets && <>
+                                <p className="es-note">引用资产清单（生成时上传对应正本图）</p>
+                                <div className="es-pack-assets">
+                                    {sh.assets.length === 0 && <span className="es-chip">无引用资产</span>}
+                                    {sh.assets.map((a) => <div key={a.name} className="es-pack-asset">
+                                        <b>{a.name}</b><span>{a.kind}正本 · {a.status}{a.storageKey ? ` · ${a.storageKey}` : ""}</span>
+                                        {packLock && a.lockBlock && <span>锁定块：{a.lockBlock}</span>}
+                                    </div>)}
+                                </div></>}
+                            </section>))}
+                        </div>
+                        <div className="es-row">
+                            <label className="es-check"><input type="checkbox" checked={packLock} onChange={(e) => setPackLock(e.target.checked)} />含锁定块</label>
+                            <label className="es-check"><input type="checkbox" checked={packAssets} onChange={(e) => setPackAssets(e.target.checked)} />含资产清单</label>
+                            <span style={{ flex: 1 }} />
+                            <button onClick={() => setPackModal(null)}>取消</button>
+                            <button onClick={() => void exportPack(packFormat, packModal)}>下载 .{packFormat === "md" ? "md" : "json"}</button>
+                            <button className="es-primary" onClick={() => void copyText(packFormat === "md" ? pack.md : pack.json, "整包")}>复制整包</button>
+                        </div>
+                    </div>
+                </div>);
+            })()}
             {confirmDelete && (
                 <div className="es-keys-backdrop" onClick={() => setConfirmDelete(null)}>
                     <div className="es-keys es-confirm" role="alertdialog" aria-label={confirmDelete.title}

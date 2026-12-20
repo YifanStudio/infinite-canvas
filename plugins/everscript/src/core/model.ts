@@ -15,7 +15,7 @@ export interface PromptVersion {
     id: string; version: number; text: string; author: string;
     status: Status; createdAt: string; note?: string;
 }
-export interface Candidate { id: string; label: string; note?: string; selected: boolean; createdAt: string }
+export interface Candidate { id: string; label: string; note?: string; platform?: string; link?: string; selected: boolean; createdAt: string }
 export interface Shot {
     id: string; no: string; status: Status; needsReview?: boolean;
     scriptText: string; shotSize: string; camera: string; durationSec: number;
@@ -219,7 +219,7 @@ export function validateProject(v: unknown): ScriptProject | null {
 
 /** 提示词包：导出到外部平台（即梦/可灵等）生成用。含四类提示词最新版、引用资产清单与锁定块。 */
 export type PackScope = "shot" | "scene" | "episode";
-export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, shot: Shot, scope: PackScope) {
+export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, shot: Shot, scope: PackScope, opts: { includeLock?: boolean; includeAssets?: boolean } = {}) {
     const scenes = scope === "episode" ? ep.scenes : [scene];
     const shotPack = (sc: Scene, s: Shot) => {
         const refs = s.assetRefs.map((id) => assetById(p, id)).filter(Boolean) as Asset[];
@@ -232,7 +232,7 @@ export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, sho
                 return [kind, v ? { label, version: v.version, status: STATUS_LABEL[v.status], text: v.text } : { label, version: null, status: "未写", text: "" }];
             })),
             assets: refs.map((a) => ({ name: a.name, kind: ASSET_KIND_LABEL[a.kind], status: STATUS_LABEL[a.status],
-                summary: a.summary, lockBlock: a.detail, storageKey: a.source?.storageKey ?? null })),
+                summary: a.summary, lockBlock: opts.includeLock === false ? "" : a.detail, storageKey: a.source?.storageKey ?? null })),
             candidates: s.candidates.map((c) => ({ label: c.label, selected: c.selected })),
         };
     };
@@ -251,8 +251,9 @@ export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, sho
         if (s.action) lines.push(`动作：${s.action}`);
         if (s.dialogue) lines.push(`台词：${s.dialogue}`);
         lines.push("", "### 引用资产与锁定块");
-        if (!s.assets.length) lines.push("- 无引用资产");
-        for (const a of s.assets) {
+        if (opts.includeAssets === false) lines.push("- （本次导出未含资产清单）");
+        else if (!s.assets.length) lines.push("- 无引用资产");
+        for (const a of opts.includeAssets === false ? [] : s.assets) {
             lines.push(`- ${a.kind}「${a.name}」（${a.status}）${a.storageKey ? ` · 正本图 ${a.storageKey}` : ""}`);
             if (a.summary) lines.push(`  - 概要：${a.summary}`);
             if (a.lockBlock) lines.push(`  - 锁定块：${a.lockBlock}`);
@@ -263,5 +264,5 @@ export function buildPromptPack(p: ScriptProject, ep: Episode, scene: Scene, sho
             lines.push(`#### ${label}${v.version ? ` v${v.version}（${v.status}）` : "（未写）"}`, v.text || "（未写）", "");
         }
     }
-    return { title, md: lines.join("\n"), json: JSON.stringify(json, null, 2), shotCount: shots.length };
+    return { title, md: lines.join("\n"), json: JSON.stringify(json, null, 2), shotCount: shots.length, shots };
 }
