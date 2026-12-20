@@ -603,3 +603,9 @@ button.es-sec-head:hover{color:var(--es-fg);background:var(--es-hover)}
 .es-cand-form{display:flex;flex-direction:column;gap:8px;border:1px solid var(--es-border);border-radius:14px;padding:12px;margin-top:8px}
 .es-cand-form label{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
 .es-check{flex-direction:row!important;align-items:center;gap:6px}
+
+.es-more-wrap{position:relative}
+.es-more-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:2px;min-width:230px;padding:6px;border:1px solid var(--es-border);border-radius:14px;background:var(--es-panel);box-shadow:0 18px 48px rgba(0,0,0,.45)}
+.es-more-menu button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;border:none;background:transparent;padding:8px 10px;border-radius:9px}
+.es-more-menu button:hover{background:var(--es-hover)}
+.es-more-menu small{color:var(--es-weak);font-size:11.5px}

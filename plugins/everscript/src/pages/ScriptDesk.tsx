@@ -354,6 +354,7 @@ const [candPlatform, setCandPlatform] = useState("即梦");
 const [candLink, setCandLink] = useState("");
 const [candNote, setCandNote] = useState("");
 const [candSelectNow, setCandSelectNow] = useState(false);
+const [moreMenu, setMoreMenu] = useState(false);
 const importRef = useRef<HTMLInputElement>(null);
 const chatLogRef = useRef<HTMLDivElement>(null);
 const projectDataOk = useRef<boolean | null>(null);
@@ -813,6 +814,17 @@ try { await navigator.clipboard.writeText(pack.md); setNotice(`提示词包已�
 catch { setNotice("复制失败，浏览器没给剪贴板权限，可改下载 MD"); }
 } else if (mode === "md") { download(`${pack.title}.md`, pack.md, "text/markdown;charset=utf-8"); setNotice(`已下载 ${pack.title}.md（${pack.shotCount} 镜）`); }
 else { download(`${pack.title}.json`, pack.json, "application/json;charset=utf-8"); setNotice(`已下载 ${pack.title}.json（${pack.shotCount} 镜）`); }
+};
+
+const copyShotPrompt = async (s: Shot, kind: PromptKind) => {
+const v = latestPrompt(s, kind);
+const label = PROMPT_KINDS.find((k) => k.kind === kind)?.label ?? kind;
+if (!v) { setNotice(`镜 ${s.no} ${label}提示词还没写`); return; }
+const refs = s.assetRefs.map((id) => assetById(project, id)).filter(Boolean) as Asset[];
+const text = refs.length ? `${v.text}\n引用资产：${refs.map((a) => `${a.name}（${STATUS_LABEL[a.status]}）`).join("、")}` : v.text;
+try { await navigator.clipboard.writeText(text);
+setNotice(`已复制${label}提示词，去即梦/可灵粘贴；引用资产记得上传正本图`); }
+catch { setNotice("复制失败，浏览器没给剪贴板权限"); }
 };
 
 // ---- 资产操作：改资产 → 引用镜标需复核 ----
@@ -1479,8 +1491,16 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 <b>{scene.no} {scene.title}</b>
                                 <span className="es-chip">本场 {scene.shots.length} 镜 · 约 {scene.shots.reduce((n, x) => n + x.durationSec, 0)} 秒</span>
                                 <span style={{ flex: 1 }} />
-                                <button onClick={() => { setPackScope("episode"); setPackModal("episode"); }}>导出整集</button>
-                                <button className="es-primary" onClick={() => { setPackScope("scene"); setPackModal("scene"); }}>导出本场提示词包</button>
+                                <span className="es-note">点复制，提示词进剪贴板，去即梦/可灵粘贴；引用资产按小字清单上传正本图。</span>
+                                <span className="es-more-wrap">
+                                    <button aria-haspopup="menu" aria-expanded={moreMenu} onClick={() => setMoreMenu((v) => !v)}>更多 ▾</button>
+                                    {moreMenu && <span className="es-more-menu" role="menu">
+                                        <button role="menuitem" onClick={() => { setMoreMenu(false); setPackScope("scene"); setPackModal("scene"); }}>
+                                            导出本场提示词包<small>整场备份，下载 .md / JSON</small></button>
+                                        <button role="menuitem" onClick={() => { setMoreMenu(false); setPackScope("episode"); setPackModal("episode"); }}>
+                                            导出整集提示词包<small>整集备份或发给别人协作</small></button>
+                                    </span>}
+                                </span>
                             </div>
                             {scene.shots.length === 0
                                 ? <div className="es-empty">这一场还没有镜。点右上「加镜」手工拆，或在右侧对话栏让 Cooper 拆（结果先进待审）。</div>
@@ -1516,7 +1536,7 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                                 </div>
                                                 <p className="es-act">{s.action || "（动作未填）"}</p>
                                                 {s.dialogue && <p className="es-line">{s.dialogue}</p>}
-                                                <div className="es-chips">
+                                                <div className="es-chips"><span className="es-note">引用资产</span>
                                                     {s.assetRefs.map((id) => {
                                                         const a = assetById(project, id);
                                                         if (!a) return <span key={id} className="es-chip es-miss">引用已失效</span>;
@@ -1527,15 +1547,19 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                                 </div>
                                             </div>
                                             <div className="es-shot-side" onClick={(ev) => ev.stopPropagation()}>
-                                                <div className={`es-shot-state${miss.length ? " es-warn-t" : sel ? " es-ok-t" : ""}`}>
-                                                    {miss.length ? "引用未定版资产" : sel ? "已入选" : s.candidates.length ? `候选 ${s.candidates.length} · 未入选` : "待导出生成"}</div>
-                                                <button disabled={miss.length > 0} title={miss.length ? `先定版：${miss.map((a) => a.name).join("、")}` : "预览并导出本镜提示词包"}
-                                                    onClick={() => { selectShot(s.id); setPackScope("shot"); setPackModal("shot"); }}>导出本镜包</button>
+                                                <button className="es-primary" disabled={miss.length > 0 || !latestPrompt(s, "firstFrame")}
+                                                    title={miss.length ? `先定版：${miss.map((a) => a.name).join("、")}` : "复制首帧提示词（末尾带引用资产名）"}
+                                                    onClick={() => void copyShotPrompt(s, "firstFrame")}>复制首帧提示词</button>
+                                                <button className="es-primary" disabled={miss.length > 0 || !latestPrompt(s, "video")}
+                                                    title={miss.length ? `先定版：${miss.map((a) => a.name).join("、")}` : "复制视频提示词（末尾带引用资产名）"}
+                                                    onClick={() => void copyShotPrompt(s, "video")}>复制视频提示词</button>
                                                 {miss.length > 0
                                                     ? <button onClick={() => { setAssetId(miss[0].id); setTab("assets"); }}>去资产定版</button>
                                                     : <button onClick={() => { selectShot(s.id); setRightTab("detail");
                                                         setClosedSec((c) => ({ ...c, "shot-cands": false }));
                                                         setTimeout(() => document.getElementById("es-cands")?.scrollIntoView({ behavior: "smooth", block: "center" }), 80); }}>回填候选</button>}
+                                                <div className={`es-shot-state${miss.length ? " es-warn-t" : sel ? " es-ok-t" : ""}`}>
+                                                    {miss.length ? "引用未定版资产，先定版再复制" : sel ? "提示词已定版 · 已入选" : s.candidates.length ? `候选 ${s.candidates.length} · 未入选` : "待复制生成"}</div>
                                             </div>
                                         </article>
                                     );
@@ -1719,11 +1743,11 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                                 {shot.needsReview && <span className="es-badge es-warn">需复核</span>}</h3>
                             <p className="es-sub2">{scene.no} {scene.title} · 台词估时 {(shot.dialogue.replace(/[^一-鿿]/g, "").length / 4.5).toFixed(1)} 秒（4.5 字/秒）</p>
                             <div className="es-export-bar">
-                                <span>导出提示词包</span>
+                                <span>导出备份（次要）</span>
                                 <select value={packScope} aria-label="导出范围" onChange={(e) => setPackScope(e.target.value as PackScope)}>
                                     <option value="shot">单镜</option><option value="scene">整场</option><option value="episode">整集</option>
                                 </select>
-                                <button className="es-primary" onClick={() => setPackModal(packScope)}>预览导出包</button>
+                                <button onClick={() => setPackModal(packScope)}>预览导出包</button>
                                 <button onClick={() => void exportPack("md")}><Download size={13} />MD</button>
                                 <button onClick={() => void exportPack("json")}><Download size={13} />JSON</button>
                                 <button className="es-primary" onClick={() => { setClosedSec((c) => ({ ...c, "shot-cands": false }));
@@ -1770,6 +1794,11 @@ setNotice("示例已载入（仅演示，不代表大纲/武器定版）");
                             </>}
                             {secHead("shot-prompts", "提示词（版本只增不改，作废保留）")}
                             {!closedSec["shot-prompts"] && <>
+                            <div className="es-row" style={{ marginBottom: 8 }}>
+                                {PROMPT_KINDS.map(({ kind, label }) => (
+                                    <button key={kind} disabled={!latestPrompt(shot, kind)}
+                                        onClick={() => void copyShotPrompt(shot, kind)}>复制{label}</button>))}
+                            </div>
                             <div className="es-ptabs">
                                 {PROMPT_KINDS.map(({ kind, label }) => (
                                     <button key={kind} className={`es-ptab${promptKind === kind ? " es-active" : ""}`}
